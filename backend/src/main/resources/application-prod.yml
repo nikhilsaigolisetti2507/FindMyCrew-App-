@@ -1,0 +1,19 @@
+spring:
+  datasource:
+    url: ${DB_URL}
+    driver-class-name: org.postgresql.Driver
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+app:
+  jwt:
+    secret: ${JWT_SECRET}
+    expiration-ms: ${JWT_EXPIRATION_MS:86400000}
+  demo:
+    enabled: false
+  cors:
+    frontend-tunnel-origin: ${FRONTEND_TUNNEL_ORIGIN:}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:https://findmycrew.app}

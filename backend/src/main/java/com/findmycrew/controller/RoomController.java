@@ -1,0 +1,85 @@
+package com.findmycrew.controller;
+
+import com.findmycrew.dto.CreateRoomRequest;
+import com.findmycrew.dto.MessageResponseDto;
+import com.findmycrew.dto.RoomDetailsDto;
+import com.findmycrew.dto.RoomDto;
+import com.findmycrew.security.UserPrincipal;
+import com.findmycrew.service.LocationService;
+import com.findmycrew.service.RoomService;
+import jakarta.validation.Valid;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/rooms")
+public class RoomController {
+
+    private final RoomService roomService;
+    private final LocationService locationService;
+
+    public RoomController(RoomService roomService, LocationService locationService) {
+        this.roomService = roomService;
+        this.locationService = locationService;
+    }
+
+    @PostMapping
+    public ResponseEntity<RoomDto> createRoom(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @Valid @RequestBody CreateRoomRequest request
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+            .body(roomService.createRoom(principal.getId(), request));
+    }
+
+    @GetMapping
+    public ResponseEntity<List<RoomDto>> getRooms(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(
+            locationService.enrichRoomsWithActiveCounts(
+                roomService.getRoomsForUser(principal.getId())
+            )
+        );
+    }
+
+    @GetMapping("/{roomId}")
+    public ResponseEntity<RoomDetailsDto> getRoomDetails(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @PathVariable UUID roomId
+    ) {
+        RoomDetailsDto details = roomService.getRoomDetails(roomId, principal.getId());
+        RoomDto enrichedRoom = locationService.enrichRoomDtoWithActiveCount(details.room());
+        return ResponseEntity.ok(
+            new RoomDetailsDto(enrichedRoom, details.members(), details.invitations())
+        );
+    }
+
+    @DeleteMapping("/{roomId}/leave")
+    public ResponseEntity<MessageResponseDto> leaveRoom(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @PathVariable UUID roomId
+    ) {
+        roomService.leaveRoom(roomId, principal.getId());
+        locationService.handleMemberRemovedFromRoom(roomId, principal.getId(), "MEMBER_LEFT_ROOM");
+        return ResponseEntity.ok(new MessageResponseDto("You have left the room."));
+    }
+
+    @DeleteMapping("/{roomId}")
+    public ResponseEntity<MessageResponseDto> deleteRoom(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @PathVariable UUID roomId
+    ) {
+        roomService.deleteRoom(roomId, principal.getId());
+        locationService.handleRoomDeleted(roomId);
+        return ResponseEntity.ok(new MessageResponseDto("Room deleted successfully."));
+    }
+}

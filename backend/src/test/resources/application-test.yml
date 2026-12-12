@@ -1,0 +1,23 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:findmycrew_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+app:
+  jwt:
+    secret: findmycrew-integration-test-secret-key-256-bit-minimum
+    expiration-ms: 3600000
+  demo:
+    enabled: true
+    email: alex@findmycrew.app
+    password: crewpass123
+    full-name: Alex Mercer
+    username: alex.mercer
+  cors:
+    frontend-tunnel-origin: ${FRONTEND_TUNNEL_ORIGIN:}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:8081,http://127.0.0.1:8081,http://localhost:8082,http://127.0.0.1:8082,https://findmycrew.app,https://*.devtunnels.ms,https://*.ngrok-free.app,https://*.ngrok.io,http://192.168.*:*}

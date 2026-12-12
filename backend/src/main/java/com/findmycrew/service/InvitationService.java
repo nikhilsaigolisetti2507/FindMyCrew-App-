@@ -1,0 +1,286 @@
+package com.findmycrew.service;
+
+import com.findmycrew.dto.CreateInvitationRequest;
+import com.findmycrew.dto.JoinRoomRequest;
+import com.findmycrew.dto.RoomDetailsDto;
+import com.findmycrew.dto.RoomInvitationDto;
+import com.findmycrew.exception.BadRequestException;
+import com.findmycrew.exception.ConflictException;
+import com.findmycrew.exception.ForbiddenException;
+import com.findmycrew.exception.ResourceNotFoundException;
+import com.findmycrew.model.InvitationStatus;
+import com.findmycrew.model.MembershipStatus;
+import com.findmycrew.model.Room;
+import com.findmycrew.model.RoomInvitation;
+import com.findmycrew.model.RoomMember;
+import com.findmycrew.model.RoomRole;
+import com.findmycrew.model.User;
+import com.findmycrew.repository.RoomInvitationRepository;
+import com.findmycrew.repository.RoomMemberRepository;
+import com.findmycrew.repository.RoomRepository;
+import com.findmycrew.repository.UserRepository;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class InvitationService {
+
+    private static final Logger log = LoggerFactory.getLogger(InvitationService.class);
+
+    private final RoomInvitationRepository invitationRepository;
+    private final RoomMemberRepository roomMemberRepository;
+    private final RoomRepository roomRepository;
+    private final UserRepository userRepository;
+    private final RoomService roomService;
+    private final InviteCodeGenerator inviteCodeGenerator;
+
+    public InvitationService(
+        RoomInvitationRepository invitationRepository,
+        RoomMemberRepository roomMemberRepository,
+        RoomRepository roomRepository,
+        UserRepository userRepository,
+        RoomService roomService,
+        InviteCodeGenerator inviteCodeGenerator
+    ) {
+        this.invitationRepository = invitationRepository;
+        this.roomMemberRepository = roomMemberRepository;
+        this.roomRepository = roomRepository;
+        this.userRepository = userRepository;
+        this.roomService = roomService;
+        this.inviteCodeGenerator = inviteCodeGenerator;
+    }
+
+    @Transactional
+    public RoomInvitationDto createInvitation(
+        UUID roomId,
+        UUID requesterId,
+        CreateInvitationRequest request
+    ) {
+        Room room = roomService.requireActiveRoom(roomId);
+        RoomMember requesterMember = roomService.requireAdminMembership(roomId, requesterId);
+
+        User invitedUser = null;
+        if (request != null && request.invitedUserId() != null) {
+            invitedUser = userRepository.findById(request.invitedUserId())
+                .orElseThrow(() -> new ResourceNotFoundException("User account not found."));
+            if (roomMemberRepository.existsByRoomIdAndUserIdAndMembershipStatus(
+                roomId,
+                invitedUser.getId(),
+                MembershipStatus.ACTIVE
+            )) {
+                throw new ConflictException(
+                    "ALREADY_MEMBER",
+                    invitedUser.getFullName() + " is already a member of this room."
+                );
+            }
+        }
+
+        int hours = request != null && request.expiresInHours() != null
+            ? request.expiresInHours()
+            : 72;
+        Integer maxUses = request != null ? request.maxUses() : null;
+
+        String code = inviteCodeGenerator.generateUniqueCode();
+
+        RoomInvitation invitation = new RoomInvitation();
+        invitation.setRoom(room);
+        invitation.setInvitedBy(requesterMember.getUser());
+        invitation.setInvitedUser(invitedUser);
+        invitation.setInvitationCode(code);
+        invitation.setExpiresAt(Instant.now().plus(hours, ChronoUnit.HOURS));
+        invitation.setStatus(InvitationStatus.ACTIVE);
+        invitation.setMaxUses(maxUses);
+        invitation.setUsageCount(0);
+
+        RoomInvitation saved = invitationRepository.save(invitation);
+
+        boolean shouldRotateRoomCode = invitedUser == null
+            && (request == null || !Boolean.FALSE.equals(request.rotateRoomCode()));
+        if (shouldRotateRoomCode) {
+            room.setInviteCode(code);
+            roomRepository.save(room);
+        }
+
+        log.info("Created invitation id={} roomId={} byUserId={}", saved.getId(), roomId, requesterId);
+        return RoomInvitationDto.from(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<RoomInvitationDto> listRoomInvitations(UUID roomId, UUID requesterId) {
+        roomService.requireActiveRoom(roomId);
+        roomService.requireActiveMembership(roomId, requesterId);
+
+        return invitationRepository.findAllByRoomIdWithUsers(roomId).stream()
+            .map(RoomInvitationDto::from)
+            .toList();
+    }
+
+    @Transactional
+    public RoomInvitationDto revokeInvitation(UUID roomId, UUID invitationId, UUID requesterId) {
+        Room room = roomService.requireActiveRoom(roomId);
+        roomService.requireAdminMembership(roomId, requesterId);
+
+        RoomInvitation invitation = invitationRepository.findByIdAndRoomId(invitationId, roomId)
+            .orElseThrow(() -> new ResourceNotFoundException("INVITATION_NOT_FOUND", "Invitation not found."));
+
+        invitation.setStatus(InvitationStatus.REVOKED);
+        RoomInvitation saved = invitationRepository.save(invitation);
+
+        if (room.getInviteCode().equalsIgnoreCase(invitation.getInvitationCode())) {
+            Optional<RoomInvitation> replacement = invitationRepository.findAllByRoomIdWithUsers(roomId)
+                .stream()
+                .filter(inv -> !inv.getId().equals(invitationId))
+                .filter(inv -> inv.getStatus() == InvitationStatus.ACTIVE)
+                .filter(inv -> inv.getExpiresAt().isAfter(Instant.now()))
+                .filter(inv -> inv.getMaxUses() == null || inv.getUsageCount() < inv.getMaxUses())
+                .findFirst();
+            if (replacement.isPresent()) {
+                room.setInviteCode(replacement.get().getInvitationCode());
+                roomRepository.save(room);
+            }
+        }
+
+        log.info("Revoked invitation id={} roomId={} byAdminId={}", invitationId, roomId, requesterId);
+        return RoomInvitationDto.from(saved);
+    }
+
+    @Transactional(noRollbackFor = BadRequestException.class)
+    public RoomDetailsDto joinRoomByCode(UUID requesterId, JoinRoomRequest request) {
+        String normalizedCode = InviteCodeGenerator.normalizeCode(request.invitationCode());
+        if (normalizedCode.isBlank()) {
+            throw new BadRequestException("INVALID_INVITATION_CODE", "Invitation code is required.");
+        }
+
+        RoomInvitation invitation = invitationRepository
+            .findByInvitationCodeForUpdate(normalizedCode)
+            .orElseThrow(() -> new BadRequestException(
+                "INVALID_INVITATION_CODE",
+                "Invalid invitation code. Verify the code and try again."
+            ));
+
+        Room room = invitation.getRoom();
+        if (!room.isActive()) {
+            throw new BadRequestException("ROOM_INACTIVE", "This room is no longer active.");
+        }
+
+        if (invitation.getStatus() == InvitationStatus.REVOKED) {
+            throw new BadRequestException(
+                "INVITATION_REVOKED",
+                "This invitation code has been revoked by a room administrator."
+            );
+        }
+
+        if (invitation.getStatus() == InvitationStatus.EXPIRED
+            || invitation.getExpiresAt().isBefore(Instant.now())) {
+            if (invitation.getStatus() != InvitationStatus.EXPIRED) {
+                invitation.setStatus(InvitationStatus.EXPIRED);
+                invitationRepository.save(invitation);
+            }
+            throw new BadRequestException(
+                "INVITATION_EXPIRED",
+                "This invitation code has expired. Ask a room administrator for a new code."
+            );
+        }
+
+        if (invitation.getStatus() == InvitationStatus.FULL
+            || (invitation.getMaxUses() != null
+                && invitation.getUsageCount() >= invitation.getMaxUses())) {
+            if (invitation.getStatus() != InvitationStatus.FULL) {
+                invitation.setStatus(InvitationStatus.FULL);
+                invitationRepository.save(invitation);
+            }
+            throw new BadRequestException(
+                "INVITATION_FULL",
+                "This invitation code has reached its maximum usage limit."
+            );
+        }
+
+        if (invitation.getInvitedUser() != null
+            && !invitation.getInvitedUser().getId().equals(requesterId)) {
+            throw new ForbiddenException(
+                "INVITATION_FOR_OTHER_USER",
+                "This invitation was issued to another user."
+            );
+        }
+
+        Optional<RoomMember> existingMemberOpt = roomMemberRepository.findByRoomIdAndUserId(
+            room.getId(),
+            requesterId
+        );
+        if (existingMemberOpt.isPresent()) {
+            RoomMember existing = existingMemberOpt.get();
+            if (existing.getMembershipStatus() == MembershipStatus.ACTIVE) {
+                throw new ConflictException(
+                    "ALREADY_MEMBER",
+                    "You are already a member of \"" + room.getRoomName() + "\"."
+                );
+            }
+        }
+
+        User user = userRepository.findById(requesterId)
+            .orElseThrow(() -> new ResourceNotFoundException("User account not found."));
+
+        int currentCount = (int) roomMemberRepository.countByRoomIdAndMembershipStatus(
+            room.getId(),
+            MembershipStatus.ACTIVE
+        );
+        String assignedColor = RoomService.MARKER_PALETTE.get(
+            currentCount % RoomService.MARKER_PALETTE.size()
+        );
+
+        RoomMember member = existingMemberOpt.orElseGet(RoomMember::new);
+        member.setRoom(room);
+        member.setUser(user);
+        member.setRole(RoomRole.MEMBER);
+        member.setMembershipStatus(MembershipStatus.ACTIVE);
+        member.setMarkerColor(assignedColor);
+        member.setJoinedAt(Instant.now());
+        roomMemberRepository.save(member);
+
+        int nextUsage = invitation.getUsageCount() + 1;
+        invitation.setUsageCount(nextUsage);
+        if (invitation.getMaxUses() != null && nextUsage >= invitation.getMaxUses()) {
+            invitation.setStatus(InvitationStatus.FULL);
+        }
+        invitationRepository.save(invitation);
+
+        log.info("User id={} joined room id={} via code={}", requesterId, room.getId(), normalizedCode);
+        return roomService.getRoomDetails(room.getId(), requesterId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<RoomInvitationDto> listIncomingInvitations(UUID requesterId) {
+        Instant now = Instant.now();
+        return invitationRepository
+            .findIncomingByUserIdAndStatus(requesterId, InvitationStatus.ACTIVE)
+            .stream()
+            .filter(inv -> inv.getExpiresAt().isAfter(now))
+            .filter(inv -> inv.getMaxUses() == null || inv.getUsageCount() < inv.getMaxUses())
+            .filter(inv -> !roomMemberRepository.existsByRoomIdAndUserIdAndMembershipStatus(
+                inv.getRoom().getId(),
+                requesterId,
+                MembershipStatus.ACTIVE
+            ))
+            .map(RoomInvitationDto::from)
+            .toList();
+    }
+
+    @Transactional
+    public void declineIncomingInvitation(UUID invitationId, UUID requesterId) {
+        RoomInvitation invitation = invitationRepository.findById(invitationId)
+            .orElseThrow(() -> new ResourceNotFoundException("INVITATION_NOT_FOUND", "Invitation not found."));
+        if (invitation.getInvitedUser() == null
+            || !invitation.getInvitedUser().getId().equals(requesterId)) {
+            throw new ForbiddenException("FORBIDDEN", "You can only decline invitations sent to you.");
+        }
+        invitation.setStatus(InvitationStatus.REVOKED);
+        invitationRepository.save(invitation);
+    }
+}

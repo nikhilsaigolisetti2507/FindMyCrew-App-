@@ -1,0 +1,191 @@
+package com.findmycrew.websocket;
+
+import com.findmycrew.security.CustomUserDetailsService;
+import com.findmycrew.security.JwtService;
+import com.findmycrew.security.UserPrincipal;
+import com.findmycrew.service.RoomService;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
+import java.security.Principal;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.messaging.Message;
+import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.simp.stomp.StompCommand;
+import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
+import org.springframework.messaging.support.ChannelInterceptor;
+import org.springframework.messaging.support.MessageHeaderAccessor;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.stereotype.Component;
+
+/**
+ * Enforces JWT authentication during STOMP CONNECT and validates room membership
+ * on every SUBSCRIBE and SEND frame so unauthorized clients cannot listen to or
+ * inject private crew location messages.
+ */
+@Component
+public class StompAuthChannelInterceptor implements ChannelInterceptor {
+
+    private static final Logger log = LoggerFactory.getLogger(StompAuthChannelInterceptor.class);
+
+    private static final Pattern ROOM_TOPIC_PATTERN = Pattern.compile(
+        "^/topic/rooms/([0-9a-fA-F-]{36})/locations$"
+    );
+    private static final Pattern ROOM_APP_PATTERN = Pattern.compile(
+        "^/app/rooms/([0-9a-fA-F-]{36})/location/(update|start|stop)$"
+    );
+
+    private final JwtService jwtService;
+    private final CustomUserDetailsService userDetailsService;
+    private final RoomService roomService;
+    private final WebSocketSessionRegistry sessionRegistry;
+
+    public StompAuthChannelInterceptor(
+        JwtService jwtService,
+        CustomUserDetailsService userDetailsService,
+        RoomService roomService,
+        WebSocketSessionRegistry sessionRegistry
+    ) {
+        this.jwtService = jwtService;
+        this.userDetailsService = userDetailsService;
+        this.roomService = roomService;
+        this.sessionRegistry = sessionRegistry;
+    }
+
+    @Override
+    public Message<?> preSend(Message<?> message, MessageChannel channel) {
+        StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(
+            message,
+            StompHeaderAccessor.class
+        );
+        if (accessor == null || accessor.getCommand() == null) {
+            return message;
+        }
+
+        StompCommand command = accessor.getCommand();
+        if (StompCommand.CONNECT.equals(command)) {
+            handleConnect(accessor);
+        } else if (StompCommand.SUBSCRIBE.equals(command)) {
+            handleSubscribe(accessor);
+        } else if (StompCommand.SEND.equals(command)) {
+            handleSend(accessor);
+        } else if (StompCommand.UNSUBSCRIBE.equals(command)) {
+            sessionRegistry.removeSubscription(
+                accessor.getSessionId(),
+                accessor.getSubscriptionId()
+            );
+        }
+
+        return message;
+    }
+
+    private void handleConnect(StompHeaderAccessor accessor) {
+        String token = extractBearerToken(accessor);
+        if (token == null || token.isBlank()) {
+            throw new AccessDeniedException("Authentication token is required for WebSocket access.");
+        }
+
+        try {
+            Claims claims = jwtService.parseClaims(token);
+            UUID userId = UUID.fromString(claims.getSubject());
+            UserPrincipal principal = userDetailsService.loadUserById(userId);
+            UsernamePasswordAuthenticationToken auth =
+                new UsernamePasswordAuthenticationToken(
+                    principal,
+                    null,
+                    principal.getAuthorities()
+                );
+            accessor.setUser(auth);
+            log.debug("Authenticated STOMP CONNECT sessionId={} userId={}", accessor.getSessionId(), userId);
+        } catch (JwtException | IllegalArgumentException | UsernameNotFoundException ex) {
+            throw new AccessDeniedException("Invalid or expired WebSocket authentication token.");
+        }
+    }
+
+    private void handleSubscribe(StompHeaderAccessor accessor) {
+        UserPrincipal principal = requirePrincipal(accessor.getUser());
+        String destination = accessor.getDestination();
+        if (destination == null || destination.isBlank()) {
+            throw new AccessDeniedException("Subscription destination is required.");
+        }
+
+        if ("/user/queue/errors".equals(destination)) {
+            return;
+        }
+
+        Matcher matcher = ROOM_TOPIC_PATTERN.matcher(destination);
+        if (!matcher.matches()) {
+            throw new AccessDeniedException("Unauthorized subscription destination.");
+        }
+
+        UUID roomId = parseRoomUuid(matcher.group(1));
+        roomService.requireActiveRoom(roomId);
+        roomService.requireActiveMembership(roomId, principal.getId());
+
+        sessionRegistry.registerRoomSubscription(
+            accessor.getSessionId(),
+            accessor.getSubscriptionId(),
+            roomId,
+            principal.getId()
+        );
+    }
+
+    private void handleSend(StompHeaderAccessor accessor) {
+        UserPrincipal principal = requirePrincipal(accessor.getUser());
+        String destination = accessor.getDestination();
+        if (destination == null || !destination.startsWith("/app/")) {
+            throw new AccessDeniedException(
+                "Direct client publishing to broker topics is not allowed."
+            );
+        }
+
+        Matcher roomAppMatcher = ROOM_APP_PATTERN.matcher(destination);
+        if (roomAppMatcher.matches()) {
+            UUID roomId = parseRoomUuid(roomAppMatcher.group(1));
+            roomService.requireActiveRoom(roomId);
+            roomService.requireActiveMembership(roomId, principal.getId());
+            return;
+        }
+
+        throw new AccessDeniedException("Unsupported WebSocket application destination.");
+    }
+
+    private UserPrincipal requirePrincipal(Principal rawPrincipal) {
+        if (rawPrincipal instanceof Authentication auth
+            && auth.getPrincipal() instanceof UserPrincipal userPrincipal) {
+            return userPrincipal;
+        }
+        throw new AccessDeniedException("WebSocket session is not authenticated.");
+    }
+
+    private UUID parseRoomUuid(String rawRoomId) {
+        try {
+            return UUID.fromString(rawRoomId);
+        } catch (IllegalArgumentException ex) {
+            throw new AccessDeniedException("Invalid room identifier in WebSocket destination.");
+        }
+    }
+
+    private String extractBearerToken(StompHeaderAccessor accessor) {
+        String header = accessor.getFirstNativeHeader("Authorization");
+        if (header == null) {
+            header = accessor.getFirstNativeHeader("authorization");
+        }
+        if (header != null) {
+            String trimmed = header.trim();
+            if (trimmed.regionMatches(true, 0, "Bearer ", 0, 7)) {
+                return trimmed.substring(7).trim();
+            }
+            return trimmed;
+        }
+
+        String altToken = accessor.getFirstNativeHeader("token");
+        return altToken != null ? altToken.trim() : null;
+    }
+}
