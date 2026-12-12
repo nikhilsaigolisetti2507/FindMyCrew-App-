@@ -1,9 +1,10 @@
-import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { colors, radius, shadows } from '../../theme';
 
 interface CurrentLocationMarkerProps {
   initials: string;
+  profileImageUrl?: string | null;
   label?: string;
   isSelected?: boolean;
   onPress?: () => void;
@@ -15,10 +16,19 @@ interface CurrentLocationMarkerProps {
  */
 export const CurrentLocationMarker: React.FC<CurrentLocationMarkerProps> = ({
   initials,
+  profileImageUrl,
   label = 'You (GPS)',
   isSelected = false,
   onPress,
 }) => {
+  const [imageError, setImageError] = useState(false);
+
+  useEffect(() => {
+    setImageError(false);
+  }, [profileImageUrl]);
+
+  const showPhoto = Boolean(profileImageUrl && !imageError);
+
   return (
     <TouchableOpacity
       activeOpacity={0.9}
@@ -48,7 +58,16 @@ export const CurrentLocationMarker: React.FC<CurrentLocationMarkerProps> = ({
             },
           ]}
         >
-          <Text style={styles.initials}>{initials}</Text>
+          {showPhoto ? (
+            <Image
+              source={{ uri: profileImageUrl! }}
+              accessibilityLabel={`${label} profile photo`}
+              style={styles.avatarImage}
+              onError={() => setImageError(true)}
+            />
+          ) : (
+            <Text style={styles.initials}>{initials}</Text>
+          )}
           <View style={styles.liveDot} />
         </View>
       </View>
@@ -96,6 +115,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
+  },
+  avatarImage: {
+    width: 38,
+    height: 38,
+    borderRadius: radius.full,
   },
   initials: {
     color: colors.white,

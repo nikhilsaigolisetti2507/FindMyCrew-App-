@@ -115,22 +115,83 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, []);
 
-  // Track web network connectivity for Google Maps satellite tile warnings (GPS remains independent).
+  // Track network connectivity across Android, iOS (NetInfo), and Web (GPS remains independent).
   useEffect(() => {
-    if (
-      Platform.OS !== 'web' ||
-      typeof window === 'undefined' ||
-      typeof window.addEventListener !== 'function'
-    ) {
-      return;
+    if (Platform.OS === 'web') {
+      if (
+        typeof window === 'undefined' ||
+        typeof window.addEventListener !== 'function'
+      ) {
+        return;
+      }
+      const initialOnline =
+        typeof navigator !== 'undefined' && typeof navigator.onLine === 'boolean'
+          ? navigator.onLine
+          : true;
+      setIsNetworkConnected(initialOnline);
+      const handleOnline = () => setIsNetworkConnected(true);
+      const handleOffline = () => setIsNetworkConnected(false);
+      window.addEventListener('online', handleOnline);
+      window.addEventListener('offline', handleOffline);
+      return () => {
+        window.removeEventListener('online', handleOnline);
+        window.removeEventListener('offline', handleOffline);
+      };
     }
-    const handleOnline = () => setIsNetworkConnected(true);
-    const handleOffline = () => setIsNetworkConnected(false);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
+
+    let unsubscribe: (() => void) | undefined;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const rawNetInfo = require('@react-native-community/netinfo') as {
+        default?: {
+          fetch?: () => Promise<{
+            isConnected?: boolean | null;
+            isInternetReachable?: boolean | null;
+          }>;
+          addEventListener?: (
+            cb: (state: {
+              isConnected?: boolean | null;
+              isInternetReachable?: boolean | null;
+            }) => void
+          ) => () => void;
+        };
+        fetch?: () => Promise<{
+          isConnected?: boolean | null;
+          isInternetReachable?: boolean | null;
+        }>;
+        addEventListener?: (
+          cb: (state: {
+            isConnected?: boolean | null;
+            isInternetReachable?: boolean | null;
+          }) => void
+        ) => () => void;
+      };
+      const NetInfo = rawNetInfo?.default ?? rawNetInfo;
+
+      const applyNetState = (state: {
+        isConnected?: boolean | null;
+        isInternetReachable?: boolean | null;
+      }) => {
+        if (!isMountedRef.current) return;
+        const connected =
+          state.isConnected === true && state.isInternetReachable !== false;
+        setIsNetworkConnected(connected);
+      };
+
+      if (typeof NetInfo.fetch === 'function') {
+        NetInfo.fetch().then(applyNetState).catch(() => undefined);
+      }
+      if (typeof NetInfo.addEventListener === 'function') {
+        unsubscribe = NetInfo.addEventListener(applyNetState);
+      }
+    } catch {
+      // Fallback cleanly if NetInfo native module is unavailable in test runner
+    }
+
     return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
+      if (unsubscribe) {
+        unsubscribe();
+      }
     };
   }, []);
 

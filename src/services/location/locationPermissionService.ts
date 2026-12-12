@@ -244,4 +244,56 @@ export const locationPermissionService = {
     }
     return this.openLocationSettings();
   },
+
+  async ensureNotificationPermission(): Promise<boolean> {
+    if (Platform.OS !== 'android') {
+      return true;
+    }
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const Notifications = require('expo-notifications') as {
+        getPermissionsAsync?: () => Promise<{ granted?: boolean; canAskAgain?: boolean }>;
+        requestPermissionsAsync?: () => Promise<{ granted?: boolean }>;
+      };
+      if (typeof Notifications.getPermissionsAsync !== 'function') {
+        return true;
+      }
+      const current = await Notifications.getPermissionsAsync();
+      if (current?.granted) {
+        return true;
+      }
+      if (typeof Notifications.requestPermissionsAsync === 'function') {
+        const requested = await Notifications.requestPermissionsAsync();
+        return Boolean(requested?.granted);
+      }
+      return false;
+    } catch {
+      return true;
+    }
+  },
+
+  async requestBackgroundPermission(): Promise<LocationPermissionDetails> {
+    if (Platform.OS === 'web') {
+      return this.getPermissionDetails();
+    }
+
+    const current = await this.getPermissionDetails();
+    if (!current.granted) {
+      const fg = await this.requestForegroundPermission();
+      if (!fg.granted) {
+        return fg;
+      }
+    }
+
+    // Request Android 13+ notification permission so the live foreground service bar is visible
+    await this.ensureNotificationPermission();
+
+    try {
+      await ExpoLocation.requestBackgroundPermissionsAsync();
+    } catch {
+      // Fallback to getPermissionDetails even if OEM dialog fails
+    }
+
+    return this.getPermissionDetails();
+  },
 };

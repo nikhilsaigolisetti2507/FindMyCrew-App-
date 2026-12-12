@@ -46,9 +46,9 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
   const { getRoomById, getRoomMembers, fetchRoomDetails } = useCrew();
   const {
     isSharingEnabled,
-    memberLocationsByUserId,
-    memberMapLocationsByUserId,
-    memberPresenceByUserId,
+    getRoomMemberLocations,
+    getRoomMapLocations,
+    getRoomMemberPresence,
     refreshRoomLocations,
   } = useLiveSync();
   const { showToast } = useToast();
@@ -110,9 +110,12 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
   }
 
   const isSelf = rawMember.userId === activeUser.id;
-  const syncedPresence = memberPresenceByUserId[rawMember.userId];
-  const remoteDto = memberLocationsByUserId[rawMember.userId];
-  const remoteMapLoc = memberMapLocationsByUserId[rawMember.userId];
+  const roomDtos = getRoomMemberLocations(roomId);
+  const roomMapLocs = getRoomMapLocations(roomId);
+  const roomPresence = getRoomMemberPresence(roomId);
+  const syncedPresence = roomPresence[rawMember.userId];
+  const remoteDto = roomDtos[rawMember.userId];
+  const remoteMapLoc = roomMapLocs[rawMember.userId];
 
   const member = {
     ...rawMember,
@@ -190,10 +193,10 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
     ? {
         tone: 'info' as const,
         title: isSharingEnabled
-          ? 'Sharing Live Foreground GPS'
+          ? 'Sharing Live GPS'
           : 'Device GPS Private to You',
         message: isSharingEnabled
-          ? 'Your live GPS coordinates are visible to members of this room while sharing is active.'
+          ? 'Your consented GPS coordinates are shared with active room members in foreground & supported background modes.'
           : 'Your GPS position stays private on this device until you explicitly enable sharing.',
       }
     : member.locationStatus === 'LIVE' && hasCoordinates
@@ -201,6 +204,12 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         tone: 'info' as const,
         title: 'Live Crew Location Active',
         message: 'Real-time GPS telemetry is synchronized securely for this room member.',
+      }
+    : member.locationStatus === 'BUFFERED' && hasCoordinates
+    ? {
+        tone: 'info' as const,
+        title: 'Buffered Offline GPS Synced',
+        message: 'This location was collected offline and synchronized chronologically after internet returned.',
       }
     : member.locationStatus === 'STALE' && hasCoordinates
     ? {

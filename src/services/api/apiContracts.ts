@@ -63,6 +63,8 @@ export interface AuthResponseDto {
   tokenType?: string;
   accessTokenPlaceholder?: string | null;
   expiresAt: string | null;
+  refreshToken?: string | null;
+  refreshExpiresAt?: string | null;
 }
 
 export interface CreateRoomRequestDto {
@@ -95,6 +97,7 @@ export interface IAuthApiService {
   register(payload: RegisterRequestDto): Promise<AuthResponseDto>;
   requestPasswordReset(email: string): Promise<ForgotPasswordResponseDto>;
   resetPassword(payload: ResetPasswordRequestDto): Promise<{ message: string }>;
+  refreshSession?: (refreshToken: string) => Promise<AuthResponseDto>;
   getCurrentUser(): Promise<User>;
   updateProfile(payload: UpdateProfileRequestDto): Promise<User>;
   logout(): Promise<void>;

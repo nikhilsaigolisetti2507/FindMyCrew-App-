@@ -24,6 +24,7 @@ public record MemberLocationDto(
     Double heading,
     Instant deviceTimestamp,
     Instant serverReceivedAt,
-    long updateSequence
+    long updateSequence,
+    boolean buffered
 ) {
 }

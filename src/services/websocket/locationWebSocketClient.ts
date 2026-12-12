@@ -245,6 +245,14 @@ export class LocationWebSocketClient {
     this.setState('DISCONNECTED');
   }
 
+  async reconnectKeepingSubscriptions(): Promise<void> {
+    if (this.roomListeners.size === 0) {
+      return;
+    }
+    await this.disconnect(false);
+    await this.connect();
+  }
+
   subscribeRoomLocations(
     roomId: string,
     handler: RoomLocationEventHandler

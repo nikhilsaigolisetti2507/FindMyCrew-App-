@@ -41,7 +41,9 @@ public class JwtService {
     public TokenResult generateToken(User user) {
         Instant issuedAt = Instant.now();
         Instant expiresAt = issuedAt.plusMillis(properties.getExpirationMs());
+        String jti = UUID.randomUUID().toString();
         String token = Jwts.builder()
+            .id(jti)
             .subject(user.getId().toString())
             .claim("email", user.getEmail())
             .claim("username", user.getUsername())
@@ -50,6 +52,10 @@ public class JwtService {
             .signWith(signingKey)
             .compact();
         return new TokenResult(token, expiresAt);
+    }
+
+    public String extractJti(Claims claims) {
+        return claims != null ? claims.getId() : null;
     }
 
     public UUID extractUserId(String token) {

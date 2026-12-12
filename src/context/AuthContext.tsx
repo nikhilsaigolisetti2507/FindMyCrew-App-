@@ -5,13 +5,18 @@ import React, {
   useEffect,
   useState,
 } from 'react';
+import { Platform } from 'react-native';
 import { User } from '../types';
 import {
   ApiRequestError,
+  backgroundLocationCoordinator,
   ForgotPasswordResponseDto,
   locationApiService,
   locationWebSocketClient,
+  resolveApiBaseUrl,
   restAuthApiService,
+  smartNotificationService,
+  subscribeAuthSessionEvents,
   tokenStorage,
 } from '../services';
 
@@ -102,6 +107,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    const syncNativeTokens = async (accessToken: string, refreshToken: string | null) => {
+      if (Platform.OS === 'web') return;
+      await backgroundLocationCoordinator
+        .syncAuthConfig?.(resolveApiBaseUrl(), accessToken, refreshToken)
+        .catch(() => undefined);
+    };
+
+    return subscribeAuthSessionEvents({
+      onTokensRotated: ({ accessToken, refreshToken }) => {
+        syncNativeTokens(accessToken, refreshToken).catch(() => undefined);
+        locationWebSocketClient.reconnectKeepingSubscriptions().catch(() => undefined);
+      },
+      onSessionInvalidated: (reason) => {
+        setUser((prev) => {
+          if (prev) {
+            setSessionNotice(reason);
+          }
+          return null;
+        });
+      },
+    });
   }, []);
 
   const clearSessionNotice = useCallback(() => {
@@ -209,6 +238,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const logout = useCallback(async () => {
     setIsLoading(true);
     try {
+      await smartNotificationService.unregisterDevicePushToken().catch(() => undefined);
       await locationApiService.stopSharing().catch(() => undefined);
       await locationWebSocketClient.disconnect(true).catch(() => undefined);
       await restAuthApiService.logout();

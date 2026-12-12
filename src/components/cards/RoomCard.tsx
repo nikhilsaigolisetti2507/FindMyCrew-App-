@@ -13,7 +13,7 @@ interface RoomCardProps {
   onOpenMap?: () => void;
 }
 
-export const RoomCard: React.FC<RoomCardProps> = ({
+export const RoomCard: React.FC<RoomCardProps> = React.memo(({
   room,
   isAdmin,
   onViewRoom,
@@ -99,7 +99,7 @@ export const RoomCard: React.FC<RoomCardProps> = ({
       </View>
     </TouchableOpacity>
   );
-};
+});
 
 const styles = StyleSheet.create({
   card: {

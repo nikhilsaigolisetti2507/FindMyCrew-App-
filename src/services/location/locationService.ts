@@ -370,7 +370,7 @@ export const locationService: ILocationService & {
   },
 
   async requestBackgroundPermission(): Promise<LocationPermissionState> {
-    const details = await locationPermissionService.getPermissionDetails();
+    const details = await locationPermissionService.requestBackgroundPermission();
     return details.state;
   },
 
@@ -488,11 +488,33 @@ export const locationService: ILocationService & {
     );
   },
 
-  async startBackgroundTracking(): Promise<void> {
-    // Deferred to Phase 7.
+  async startBackgroundTracking(config?: {
+    apiBaseUrl: string;
+    authToken: string;
+    distanceMeters?: number;
+    intervalMs?: number;
+  }): Promise<void> {
+    // Lazy require breaks module cycle between TaskManager, API client, and LocationService
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { backgroundLocationCoordinator } = require('./backgroundTaskManager');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { resolveApiBaseUrl } = require('../api/httpClient');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { tokenStorage } = require('../storage/tokenStorage');
+
+    const apiBaseUrl = config?.apiBaseUrl ?? resolveApiBaseUrl();
+    const authToken = config?.authToken ?? (await tokenStorage.getToken()) ?? '';
+    await backgroundLocationCoordinator.start({
+      apiBaseUrl,
+      authToken,
+      distanceMeters: config?.distanceMeters,
+      intervalMs: config?.intervalMs,
+    });
   },
 
   async stopBackgroundTracking(): Promise<void> {
-    // Deferred to Phase 7.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { backgroundLocationCoordinator } = require('./backgroundTaskManager');
+    await backgroundLocationCoordinator.stop();
   },
 };

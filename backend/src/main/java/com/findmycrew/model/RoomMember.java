@@ -56,6 +56,9 @@ public class RoomMember {
     @Column(name = "membership_status", nullable = false, length = 16)
     private MembershipStatus membershipStatus = MembershipStatus.ACTIVE;
 
+    @Column(name = "is_location_shared", nullable = false)
+    private boolean locationShared = true;
+
     @PrePersist
     protected void onCreate() {
         if (this.joinedAt == null) {
@@ -126,5 +129,13 @@ public class RoomMember {
 
     public void setMembershipStatus(MembershipStatus membershipStatus) {
         this.membershipStatus = membershipStatus;
+    }
+
+    public boolean isLocationShared() {
+        return locationShared;
+    }
+
+    public void setLocationShared(boolean locationShared) {
+        this.locationShared = locationShared;
     }
 }

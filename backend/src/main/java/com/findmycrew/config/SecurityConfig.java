@@ -3,6 +3,7 @@ package com.findmycrew.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.findmycrew.dto.ApiErrorResponse;
 import com.findmycrew.security.JwtAuthenticationFilter;
+import com.findmycrew.security.RateLimitingFilter;
 import jakarta.servlet.http.HttpServletResponse;
 import java.time.Instant;
 import org.springframework.context.annotation.Bean;
@@ -11,15 +12,18 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.AuthenticationManager;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.annotation.web.configurers.HeadersConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.CorsUtils;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -29,15 +33,18 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final RateLimitingFilter rateLimitingFilter;
     private final ObjectMapper objectMapper;
     private final CorsProperties corsProperties;
 
     public SecurityConfig(
         JwtAuthenticationFilter jwtAuthenticationFilter,
+        RateLimitingFilter rateLimitingFilter,
         ObjectMapper objectMapper,
         CorsProperties corsProperties
     ) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
+        this.rateLimitingFilter = rateLimitingFilter;
         this.objectMapper = objectMapper;
         this.corsProperties = corsProperties;
     }
@@ -56,6 +63,7 @@ public class SecurityConfig {
                     String code = authErrorCode != null ? authErrorCode : "UNAUTHORIZED";
                     String message = switch (code) {
                         case "TOKEN_EXPIRED" -> "Your session has expired. Please sign in again.";
+                        case "TOKEN_REVOKED" -> "Your session has been signed out or revoked. Please sign in again.";
                         case "INVALID_TOKEN" -> "Your authentication token is invalid. Please sign in again.";
                         default -> "Authentication is required to access this resource.";
                     };
@@ -73,12 +81,30 @@ public class SecurityConfig {
                     objectMapper.writeValue(response.getOutputStream(), err);
                 })
             )
+            .headers(headers -> headers
+                .contentTypeOptions(Customizer.withDefaults())
+                .frameOptions(HeadersConfigurer.FrameOptionsConfig::deny)
+                .referrerPolicy(rp -> rp.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER))
+            )
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(CorsUtils::isPreFlightRequest).permitAll()
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                .requestMatchers("/api/auth/**", "/api/health", "/api/health/**", "/ws", "/ws/**").permitAll()
+                .requestMatchers(
+                    "/api/auth/register",
+                    "/api/auth/login",
+                    "/api/auth/demo-login",
+                    "/api/auth/refresh",
+                    "/api/auth/forgot-password",
+                    "/api/auth/reset-password",
+                    "/api/auth/logout",
+                    "/api/health",
+                    "/api/health/**",
+                    "/ws",
+                    "/ws/**"
+                ).permitAll()
                 .anyRequest().authenticated()
             )
+            .addFilterBefore(rateLimitingFilter, UsernamePasswordAuthenticationFilter.class)
             .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();

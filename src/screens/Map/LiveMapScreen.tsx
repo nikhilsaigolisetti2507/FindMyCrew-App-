@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import {
@@ -67,8 +68,11 @@ export const LiveMapScreen: React.FC = () => {
     isSharingEnabled,
     isTogglingSharing,
     wsConnectionState,
-    memberMapLocationsByUserId,
-    memberPresenceByUserId,
+    pendingOfflineCount,
+    isFlushingOfflineQueue,
+    getRoomMemberLocations,
+    getRoomMapLocations,
+    getRoomMemberPresence,
     startLocationSharing,
     stopLocationSharing,
     refreshRoomLocations,
@@ -97,6 +101,7 @@ export const LiveMapScreen: React.FC = () => {
   const promptedOnEntryRef = useRef(false);
   const wasFocusedRef = useRef(isFocused);
   const fetchedRoomIdsRef = useRef<Record<string, boolean>>({});
+  const focusedRouteMemberAppliedRef = useRef<string | null>(null);
 
   const activeUser = user ?? MOCK_CURRENT_USER;
 
@@ -108,7 +113,9 @@ export const LiveMapScreen: React.FC = () => {
   const [selectedUserId, setSelectedUserId] = useState<string | null>(
     route.params?.focusedMemberId ?? null
   );
+  const { height: windowHeight } = useWindowDimensions();
   const [sheetExpanded, setSheetExpanded] = useState(false);
+  const [sheetHeight, setSheetHeight] = useState(84);
   const [forceFallback, setForceFallback] = useState(false);
 
   // Return to Satellite View whenever user navigates away and later reopens the map.
@@ -122,8 +129,11 @@ export const LiveMapScreen: React.FC = () => {
   useEffect(() => {
     if (route.params?.roomId) {
       setSelectedRoomId(route.params.roomId);
+      if (!route.params?.focusedMemberId) {
+        setSelectedUserId(null);
+      }
     }
-  }, [route.params?.roomId]);
+  }, [route.params?.focusedMemberId, route.params?.roomId]);
 
   useEffect(() => {
     if (route.params?.focusedMemberId) {
@@ -141,18 +151,21 @@ export const LiveMapScreen: React.FC = () => {
 
   const activeRoom =
     rooms.find((r) => r.id === selectedRoomId) ?? rooms[0] ?? null;
+  const activeRoomId = activeRoom?.id;
+  const getRoomMembersRef = useRef(getRoomMembers);
+  getRoomMembersRef.current = getRoomMembers;
 
   useEffect(() => {
-    if (!activeRoom) return;
-    refreshRoomLocations(activeRoom.id).catch(() => undefined);
-    const existing = getRoomMembers(activeRoom.id);
-    if (existing.length === 0 && !fetchedRoomIdsRef.current[activeRoom.id]) {
-      fetchedRoomIdsRef.current[activeRoom.id] = true;
-      fetchRoomDetails(activeRoom.id).catch(() => {
-        delete fetchedRoomIdsRef.current[activeRoom.id];
+    if (!activeRoomId) return;
+    refreshRoomLocations(activeRoomId).catch(() => undefined);
+    const existing = getRoomMembersRef.current(activeRoomId);
+    if (existing.length === 0 && !fetchedRoomIdsRef.current[activeRoomId]) {
+      fetchedRoomIdsRef.current[activeRoomId] = true;
+      fetchRoomDetails(activeRoomId).catch(() => {
+        delete fetchedRoomIdsRef.current[activeRoomId];
       });
     }
-  }, [activeRoom, fetchRoomDetails, getRoomMembers, refreshRoomLocations]);
+  }, [activeRoomId, fetchRoomDetails, refreshRoomLocations]);
 
   // First-time foreground permission explanation prompt on entry.
   useEffect(() => {
@@ -204,6 +217,21 @@ export const LiveMapScreen: React.FC = () => {
     [activeRoom, getRoomMembers]
   );
 
+  const roomDtosByUserId = useMemo(
+    () => (activeRoom ? getRoomMemberLocations(activeRoom.id) : {}),
+    [activeRoom, getRoomMemberLocations]
+  );
+
+  const roomMapLocationsByUserId = useMemo(
+    () => (activeRoom ? getRoomMapLocations(activeRoom.id) : {}),
+    [activeRoom, getRoomMapLocations]
+  );
+
+  const roomPresenceByUserId = useMemo(
+    () => (activeRoom ? getRoomMemberPresence(activeRoom.id) : {}),
+    [activeRoom, getRoomMemberPresence]
+  );
+
   // Convert real valid DeviceLocation strictly (never mixes stale or sample coords as current).
   const currentUserMapLocation = useMemo(
     () =>
@@ -211,40 +239,102 @@ export const LiveMapScreen: React.FC = () => {
     [activeUser.id, currentLocation]
   );
 
-  const liveMembers: RoomMember[] = useMemo(
-    () =>
-      members.map((m) => {
-        if (m.userId === activeUser.id) {
-          return {
-            ...m,
-            isSharingLocation: isSharingEnabled,
-            presenceStatus: isSharingEnabled ? 'ONLINE' : 'SHARING_DISABLED',
-            locationStatus: isSharingEnabled
-              ? currentUserMapLocation
-                ? 'LIVE'
-                : 'LOCATION_UNAVAILABLE'
-              : 'SHARING_DISABLED',
-            lastSeenAt: currentUserMapLocation?.updatedAt ?? m.lastSeenAt,
-          };
-        }
-        const synced = memberPresenceByUserId[m.userId];
-        if (!synced) return m;
-        return {
+  const liveMembers: RoomMember[] = useMemo(() => {
+    const mergedByUserId = new Map<string, RoomMember>();
+
+    members.forEach((m) => {
+      const dto = roomDtosByUserId[m.userId];
+      if (m.userId === activeUser.id) {
+        mergedByUserId.set(m.userId, {
           ...m,
-          presenceStatus: synced.presenceStatus,
-          locationStatus: synced.locationStatus,
-          isSharingLocation: synced.isSharingLocation,
-          lastSeenAt: synced.lastSeenAt,
-        };
-      }),
-    [
-      activeUser.id,
-      currentUserMapLocation,
-      isSharingEnabled,
-      memberPresenceByUserId,
-      members,
-    ]
-  );
+          user: {
+            ...m.user,
+            profileImageUrl: m.user.profileImageUrl ?? dto?.profileImageUrl,
+          },
+          isSharingLocation: isSharingEnabled,
+          presenceStatus: isSharingEnabled ? 'ONLINE' : 'SHARING_DISABLED',
+          locationStatus: isSharingEnabled
+            ? currentUserMapLocation
+              ? !isNetworkConnected || pendingOfflineCount > 0
+                ? 'BUFFERED'
+                : 'LIVE'
+              : 'LOCATION_UNAVAILABLE'
+            : 'SHARING_DISABLED',
+          lastSeenAt: currentUserMapLocation?.updatedAt ?? m.lastSeenAt,
+        });
+        return;
+      }
+
+      const synced = roomPresenceByUserId[m.userId];
+      mergedByUserId.set(m.userId, {
+        ...m,
+        user: {
+          ...m.user,
+          profileImageUrl: dto?.profileImageUrl ?? m.user.profileImageUrl,
+        },
+        markerColor: dto?.markerColor || m.markerColor,
+        presenceStatus: synced?.presenceStatus ?? m.presenceStatus,
+        locationStatus: synced?.locationStatus ?? m.locationStatus,
+        isSharingLocation: synced?.isSharingLocation ?? m.isSharingLocation,
+        lastSeenAt: synced?.lastSeenAt ?? m.lastSeenAt,
+      });
+    });
+
+    // Include newly joined members from real-time room snapshots before CrewContext roster refetch completes
+    if (activeRoom) {
+      Object.values(roomDtosByUserId).forEach((dto) => {
+        if (mergedByUserId.has(dto.userId)) return;
+        const synced = roomPresenceByUserId[dto.userId];
+        const isSelf = dto.userId === activeUser.id;
+        mergedByUserId.set(dto.userId, {
+          id: `${activeRoom.id}:${dto.userId}`,
+          roomId: activeRoom.id,
+          userId: dto.userId,
+          user: {
+            id: dto.userId,
+            fullName: dto.fullName,
+            username: dto.username,
+            email: '',
+            avatarColor: dto.avatarColor,
+            avatarInitials: dto.avatarInitials,
+            profileImageUrl: dto.profileImageUrl ?? undefined,
+            createdAt: dto.serverReceivedAt ?? new Date().toISOString(),
+          },
+          role: 'MEMBER',
+          joinedAt: dto.serverReceivedAt ?? new Date().toISOString(),
+          presenceStatus: isSelf
+            ? isSharingEnabled
+              ? 'ONLINE'
+              : 'SHARING_DISABLED'
+            : synced?.presenceStatus ?? 'SHARING_DISABLED',
+          locationStatus: isSelf
+            ? isSharingEnabled
+              ? currentUserMapLocation
+                ? !isNetworkConnected || pendingOfflineCount > 0
+                  ? 'BUFFERED'
+                  : 'LIVE'
+                : 'LOCATION_UNAVAILABLE'
+              : 'SHARING_DISABLED'
+            : synced?.locationStatus ?? dto.status,
+          isSharingLocation: isSelf
+            ? isSharingEnabled
+            : synced?.isSharingLocation ?? dto.sharingEnabled,
+          markerColor: dto.markerColor || colors.accentPrimary,
+          lastSeenAt: synced?.lastSeenAt ?? dto.serverReceivedAt ?? new Date().toISOString(),
+        });
+      });
+    }
+
+    return Array.from(mergedByUserId.values());
+  }, [
+    activeRoom,
+    activeUser.id,
+    currentUserMapLocation,
+    isSharingEnabled,
+    members,
+    roomDtosByUserId,
+    roomPresenceByUserId,
+  ]);
 
   const markers: MapMarkerItem[] = useMemo(() => {
     const items: MapMarkerItem[] = [];
@@ -276,7 +366,7 @@ export const LiveMapScreen: React.FC = () => {
       if (member.userId === activeUser.id || !member.isSharingLocation) {
         return;
       }
-      const remoteLoc = memberMapLocationsByUserId[member.userId];
+      const remoteLoc = roomMapLocationsByUserId[member.userId];
       if (!remoteLoc) {
         return;
       }
@@ -295,8 +385,32 @@ export const LiveMapScreen: React.FC = () => {
     currentUserMapLocation,
     isSharingEnabled,
     liveMembers,
-    memberMapLocationsByUserId,
+    roomMapLocationsByUserId,
   ]);
+
+  // If navigated with a focusedMemberId, center smoothly once while keeping ALL room markers visible.
+  useEffect(() => {
+    const targetId = route.params?.focusedMemberId;
+    if (!targetId) {
+      focusedRouteMemberAppliedRef.current = null;
+      return;
+    }
+    const focusKey = `${activeRoom?.id ?? 'none'}:${targetId}`;
+    if (focusedRouteMemberAppliedRef.current === focusKey) return;
+    const marker = markers.find((m) => m.member.userId === targetId);
+    if (marker) {
+      focusedRouteMemberAppliedRef.current = focusKey;
+      mapRef.current?.focusOnLocation(
+        marker.location.latitude,
+        marker.location.longitude
+      );
+    }
+  }, [activeRoom?.id, markers, route.params?.focusedMemberId]);
+
+  const handleClearSelection = useCallback(() => {
+    setSelectedUserId(null);
+    mapRef.current?.fitAllMembers();
+  }, []);
 
   const handleManualRefresh = useCallback(async () => {
     if (permissionDetails.state === 'UNDETERMINED') {
@@ -338,25 +452,37 @@ export const LiveMapScreen: React.FC = () => {
     [openDeviceSettings, showToast]
   );
 
-  const handleSelectMember = (targetUserId: string) => {
-    setSelectedUserId(targetUserId);
-    const marker = markers.find((m) => m.member.userId === targetUserId);
-    if (marker) {
-      mapRef.current?.focusOnLocation(
-        marker.location.latitude,
-        marker.location.longitude
+  const markersRef = useRef(markers);
+  markersRef.current = markers;
+  const liveMembersRef = useRef(liveMembers);
+  liveMembersRef.current = liveMembers;
+
+  const handleSelectMember = useCallback(
+    (targetUserId: string) => {
+      setSelectedUserId(targetUserId);
+      const marker = markersRef.current.find(
+        (m) => m.member.userId === targetUserId
       );
-    } else {
-      const targetMember = liveMembers.find((m) => m.userId === targetUserId);
-      showToast(
-        'Location Not Available',
-        targetMember?.locationStatus === 'LOCATION_UNAVAILABLE'
-          ? 'This member enabled sharing and is waiting for a GPS fix.'
-          : 'This crew member currently has location sharing turned off.',
-        'info'
-      );
-    }
-  };
+      if (marker) {
+        mapRef.current?.focusOnLocation(
+          marker.location.latitude,
+          marker.location.longitude
+        );
+      } else {
+        const targetMember = liveMembersRef.current.find(
+          (m) => m.userId === targetUserId
+        );
+        showToast(
+          'Location Not Available',
+          targetMember?.locationStatus === 'LOCATION_UNAVAILABLE'
+            ? 'This member enabled sharing and is waiting for a GPS fix.'
+            : 'This crew member currently has location sharing turned off.',
+          'info'
+        );
+      }
+    },
+    [showToast]
+  );
 
   const handleToggleMapSharing = useCallback(async () => {
     if (isTogglingSharing) return;
@@ -417,7 +543,15 @@ export const LiveMapScreen: React.FC = () => {
 
   const modeLabel = mapType === 'satellite' ? 'Satellite' : 'Normal';
   const sharingSuffix = isSharingEnabled
-    ? wsConnectionState === 'CONNECTED'
+    ? !isNetworkConnected
+      ? pendingOfflineCount > 0
+        ? ` • Offline GPS (${pendingOfflineCount} Queued)`
+        : ' • Offline GPS (Buffering)'
+      : isFlushingOfflineQueue
+      ? ' • Syncing Offline GPS...'
+      : pendingOfflineCount > 0
+      ? ` • ${pendingOfflineCount} Buffered`
+      : wsConnectionState === 'CONNECTED'
       ? ' • Live Sync'
       : wsConnectionState === 'RECONNECTING'
       ? ' • Reconnecting'
@@ -534,9 +668,12 @@ export const LiveMapScreen: React.FC = () => {
     }
     if (!isNetworkConnected) {
       return {
-        title: 'Network Disconnected',
-        message:
-          'Device GPS works offline, while Google Maps satellite imagery requires an internet connection.',
+        title: isSharingEnabled
+          ? 'Offline Mode — Buffering GPS'
+          : 'Network Disconnected',
+        message: isSharingEnabled
+          ? `Mobile data & Wi-Fi are offline. GPS fixes continue saving locally (${pendingOfflineCount} queued) and auto-sync when connected. Google Maps satellite tiles need internet.`
+          : 'Device GPS works offline, while Google Maps satellite imagery requires an internet connection.',
         primaryLabel: 'Switch to Normal View',
         onPrimary: () => setMapType('standard'),
         secondaryLabel: null,
@@ -565,10 +702,12 @@ export const LiveMapScreen: React.FC = () => {
       {/* Google Maps Layer (Defaults to Satellite View) */}
       <InteractiveMap
         ref={mapRef}
+        roomId={activeRoom?.id ?? null}
         markers={markers}
         currentUserLocation={currentUserMapLocation}
         selectedUserId={selectedUserId}
         mapType={mapType}
+        bottomPadding={sheetHeight}
         onSelectMember={handleSelectMember}
         isFallbackForced={forceFallback}
       />
@@ -786,21 +925,21 @@ export const LiveMapScreen: React.FC = () => {
               />
               <Text style={styles.roomChipText}>Open Google Maps</Text>
             </TouchableOpacity>
-          ) : Platform.OS !== 'web' ? (
-            <TouchableOpacity
-              onPress={() => setForceFallback((prev) => !prev)}
-              style={[styles.roomChip, shadows.card]}
-            >
-              <Ionicons
-                name={forceFallback ? 'map-outline' : 'grid-outline'}
-                size={14}
-                color={colors.textPrimary}
-              />
-              <Text style={styles.roomChipText}>
-                {forceFallback ? 'Google Map' : 'Canvas'}
-              </Text>
-            </TouchableOpacity>
           ) : null}
+
+          <TouchableOpacity
+            onPress={() => setForceFallback((prev) => !prev)}
+            style={[styles.roomChip, shadows.card]}
+          >
+            <Ionicons
+              name={forceFallback ? 'map-outline' : 'grid-outline'}
+              size={14}
+              color={colors.textPrimary}
+            />
+            <Text style={styles.roomChipText}>
+              {forceFallback ? 'Google Map' : 'Canvas'}
+            </Text>
+          </TouchableOpacity>
         </ScrollView>
 
         {statusCardInfo ? (
@@ -852,7 +991,12 @@ export const LiveMapScreen: React.FC = () => {
       <View
         style={[
           styles.controlsOverlay,
-          { bottom: sheetExpanded ? 316 : 234 },
+          {
+            bottom: Math.min(
+              Math.max(sheetHeight + 12, 92),
+              Math.max(112, windowHeight - 390)
+            ),
+          },
         ]}
         pointerEvents="box-none"
       >
@@ -866,12 +1010,12 @@ export const LiveMapScreen: React.FC = () => {
         />
       </View>
 
-      {/* Bottom Sheet: Real Device Telemetry & Room Members */}
-      <View style={styles.sheetOverlay}>
+      {/* Bottom Sheet: Collapsible Default Summary & Swipeable Member List */}
+      <View style={styles.sheetOverlay} pointerEvents="box-none">
         <MapMemberSheet
           roomName={activeRoom?.name ?? 'Current Device GPS'}
           members={liveMembers}
-          locationsByUserId={memberMapLocationsByUserId}
+          locationsByUserId={roomMapLocationsByUserId}
           currentUserDeviceLocation={currentUserMapLocation}
           isSelfSharing={isSharingEnabled}
           isLoadingLocation={isLoadingLocation}
@@ -879,8 +1023,11 @@ export const LiveMapScreen: React.FC = () => {
           currentUserId={activeUser.id}
           isExpanded={sheetExpanded}
           onToggleExpand={() => setSheetExpanded((prev) => !prev)}
+          onSetExpanded={setSheetExpanded}
           onSelectMember={(member) => handleSelectMember(member.userId)}
+          onClearSelection={handleClearSelection}
           onInspectMember={handleInspectMember}
+          onHeightChange={setSheetHeight}
         />
       </View>
     </View>

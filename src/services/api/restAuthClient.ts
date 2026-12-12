@@ -26,8 +26,9 @@ export const restAuthApiService: IAuthApiService = {
       },
     });
     if (response.accessToken) {
-      await tokenStorage.saveToken(
+      await tokenStorage.saveTokens(
         response.accessToken,
+        response.refreshToken ?? null,
         payload.rememberMe ?? true
       );
     }
@@ -39,7 +40,11 @@ export const restAuthApiService: IAuthApiService = {
       method: 'POST',
     });
     if (response.accessToken) {
-      await tokenStorage.saveToken(response.accessToken, rememberMe);
+      await tokenStorage.saveTokens(
+        response.accessToken,
+        response.refreshToken ?? null,
+        rememberMe
+      );
     }
     return response;
   },
@@ -57,7 +62,11 @@ export const restAuthApiService: IAuthApiService = {
       },
     });
     if (response.accessToken) {
-      await tokenStorage.saveToken(response.accessToken, true);
+      await tokenStorage.saveTokens(
+        response.accessToken,
+        response.refreshToken ?? null,
+        true
+      );
     }
     return response;
   },
@@ -93,11 +102,34 @@ export const restAuthApiService: IAuthApiService = {
     });
   },
 
+  async refreshSession(refreshToken?: string | null): Promise<AuthResponseDto> {
+    const tokenToUse = refreshToken ?? (await tokenStorage.getRefreshToken());
+    if (!tokenToUse) {
+      throw new Error('No refresh token available');
+    }
+    const response = await apiRequest<AuthResponseDto>('/auth/refresh', {
+      method: 'POST',
+      authenticated: false,
+      body: { refreshToken: tokenToUse },
+    });
+    if (response.accessToken) {
+      const remember = await tokenStorage.getRememberSession();
+      await tokenStorage.saveTokens(
+        response.accessToken,
+        response.refreshToken ?? null,
+        remember
+      );
+    }
+    return response;
+  },
+
   async logout(): Promise<void> {
+    const refreshToken = await tokenStorage.getRefreshToken();
     try {
       await apiRequest('/auth/logout', {
         method: 'POST',
         authenticated: true,
+        body: refreshToken ? { refreshToken } : {},
       });
     } catch {
       // Logout always purges local token even if server is offline

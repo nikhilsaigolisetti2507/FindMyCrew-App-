@@ -24,6 +24,7 @@ import {
   CreateInvitationPayload,
   invitationApiService,
   memberApiService,
+  notificationApiService,
   roomApiService,
 } from '../services';
 import { useAuth } from './AuthContext';
@@ -59,6 +60,8 @@ interface CrewContextValue {
   joinRoomByCode: (rawCode: string) => Promise<Room>;
   leaveRoom: (roomId: string) => Promise<void>;
   deleteRoom: (roomId: string) => Promise<void>;
+  regenerateRoomInviteCode: (roomId: string) => Promise<Room>;
+  toggleRoomLocationSharing: (roomId: string, shared: boolean) => Promise<RoomMember>;
   removeMember: (roomId: string, userId: string) => Promise<void>;
   updateMemberRole: (
     roomId: string,
@@ -81,6 +84,8 @@ interface CrewContextValue {
   ) => Promise<Room | null>;
   toggleLocationSharing: (enabled: boolean) => void;
   updateSettings: (partial: Partial<UserSettings>) => void;
+  refreshNotifications: () => Promise<void>;
+  markNotificationRead: (notificationId: string) => Promise<void>;
   markAllNotificationsRead: () => void;
 }
 
@@ -93,6 +98,7 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
   const activeUser = user ?? MOCK_CURRENT_USER;
 
   const [rooms, setRooms] = useState<Room[]>([]);
+  const [backendNotifications, setBackendNotifications] = useState<NotificationItem[]>([]);
   const [roomMembersByRoomId, setRoomMembersByRoomId] = useState<
     Record<string, RoomMember[]>
   >({});
@@ -144,11 +150,28 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
     return task;
   }, [isAuthenticated, user]);
 
+  const refreshNotifications = useCallback(async () => {
+    if (!isAuthenticated || !user) return;
+    try {
+      if (typeof notificationApiService?.listNotifications !== 'function') {
+        return;
+      }
+      const page = await notificationApiService.listNotifications(0, 30);
+      if (page && Array.isArray(page.items)) {
+        setBackendNotifications(page.items);
+      }
+    } catch {
+      // Keep local invitation alerts resilient if notification fetch fails
+    }
+  }, [isAuthenticated, user]);
+
   useEffect(() => {
     if (isAuthenticated && user) {
       refreshRooms();
+      refreshNotifications().catch(() => undefined);
     } else {
       setRooms([]);
+      setBackendNotifications([]);
       setRoomMembersByRoomId({});
       setRoomInvitationsByRoomId({});
       setInvitations([]);
@@ -156,7 +179,7 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
       setRoomsError(null);
       setIsLoadingRooms(false);
     }
-  }, [isAuthenticated, user, refreshRooms]);
+  }, [isAuthenticated, user, refreshRooms, refreshNotifications]);
 
   const applyRoomDetails = useCallback((details: RoomDetailsResponse) => {
     setRooms((prev) => {
@@ -195,10 +218,13 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
           return {
             ...member,
             user: activeUser,
-            isSharingLocation: settings.isLocationSharingEnabled,
-            presenceStatus: settings.isLocationSharingEnabled
-              ? 'ONLINE'
-              : 'SHARING_DISABLED',
+            locationShared: member.locationShared ?? true,
+            isSharingLocation:
+              settings.isLocationSharingEnabled && (member.locationShared ?? true),
+            presenceStatus:
+              settings.isLocationSharingEnabled && (member.locationShared ?? true)
+                ? 'ONLINE'
+                : 'SHARING_DISABLED',
           };
         }
         return member;
@@ -225,16 +251,37 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [rooms, syncedRoomMembersByRoomId]);
 
   const notifications = useMemo<NotificationItem[]>(() => {
-    return invitations.map((inv) => ({
-      id: `notif-${inv.id}`,
-      title: `Invite: ${inv.roomName}`,
-      message: `${inv.invitedByName} invited you using code ${inv.invitationCode}.`,
-      timestamp: inv.createdAt,
-      isRead: Boolean(readNotifIds[inv.id]),
-      type: 'INVITE',
-      relatedRoomId: inv.roomId,
+    const merged: NotificationItem[] = backendNotifications.map((item) => ({
+      ...item,
+      isRead: item.isRead || Boolean(readNotifIds[item.id]),
     }));
-  }, [invitations, readNotifIds]);
+
+    const existingInviteRoomIds = new Set(
+      merged
+        .filter((n) => n.type === 'INVITE' && n.relatedRoomId)
+        .map((n) => n.relatedRoomId!)
+    );
+
+    invitations.forEach((inv) => {
+      if (existingInviteRoomIds.has(inv.roomId)) {
+        return;
+      }
+      const id = `notif-${inv.id}`;
+      merged.push({
+        id,
+        title: `Invite: ${inv.roomName}`,
+        message: `${inv.invitedByName} invited you using code ${inv.invitationCode}.`,
+        timestamp: inv.createdAt,
+        isRead: Boolean(readNotifIds[inv.id] || readNotifIds[id]),
+        type: 'INVITE',
+        relatedRoomId: inv.roomId,
+      });
+    });
+
+    return merged.sort(
+      (a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)
+    );
+  }, [backendNotifications, invitations, readNotifIds]);
 
   const unreadNotificationCount = useMemo(
     () => notifications.filter((n) => !n.isRead).length,
@@ -520,15 +567,82 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
     }));
   }, []);
 
+  const regenerateRoomInviteCode = useCallback(
+    async (roomId: string): Promise<Room> => {
+      setIsBusy(true);
+      try {
+        const updatedRoom = await roomApiService.regenerateInviteCode(roomId);
+        setRooms((prev) =>
+          prev.map((r) => (r.id === roomId ? { ...r, ...updatedRoom } : r))
+        );
+        return updatedRoom;
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    []
+  );
+
+  const toggleRoomLocationSharing = useCallback(
+    async (roomId: string, shared: boolean): Promise<RoomMember> => {
+      setIsBusy(true);
+      try {
+        const updatedMember = await roomApiService.updateRoomLocationSharing(
+          roomId,
+          shared
+        );
+        setRooms((prev) =>
+          prev.map((r) =>
+            r.id === roomId ? { ...r, currentUserLocationShared: shared } : r
+          )
+        );
+        setRoomMembersByRoomId((prev) => {
+          const list = prev[roomId];
+          if (!list) return prev;
+          return {
+            ...prev,
+            [roomId]: list.map((m) =>
+              m.userId === updatedMember.userId ? updatedMember : m
+            ),
+          };
+        });
+        return updatedMember;
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    []
+  );
+
+  const markNotificationRead = useCallback(async (notificationId: string) => {
+    setReadNotifIds((prev) => ({
+      ...prev,
+      [notificationId]: true,
+    }));
+    setBackendNotifications((prev) =>
+      prev.map((n) => (n.id === notificationId ? { ...n, isRead: true } : n))
+    );
+    if (!notificationId.startsWith('notif-')) {
+      await notificationApiService?.markRead?.(notificationId).catch(() => undefined);
+    }
+  }, []);
+
   const markAllNotificationsRead = useCallback(() => {
     setReadNotifIds((prev) => {
       const next = { ...prev };
       for (const inv of invitations) {
         next[inv.id] = true;
       }
+      for (const item of backendNotifications) {
+        next[item.id] = true;
+      }
       return next;
     });
-  }, [invitations]);
+    setBackendNotifications((prev) =>
+      prev.map((item) => ({ ...item, isRead: true }))
+    );
+    notificationApiService?.markAllRead?.().catch(() => undefined);
+  }, [backendNotifications, invitations]);
 
   return (
     <CrewContext.Provider
@@ -556,6 +670,8 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
         joinRoomByCode,
         leaveRoom,
         deleteRoom,
+        regenerateRoomInviteCode,
+        toggleRoomLocationSharing,
         removeMember,
         updateMemberRole,
         searchInvitableUsers,
@@ -565,6 +681,8 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
         respondToInvitation,
         toggleLocationSharing,
         updateSettings,
+        refreshNotifications,
+        markNotificationRead,
         markAllNotificationsRead,
       }}
     >

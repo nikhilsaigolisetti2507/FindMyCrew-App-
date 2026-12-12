@@ -10,6 +10,7 @@ public class LocationProperties {
     private long staleThresholdSeconds = 45L;
     private long offlineThresholdSeconds = 120L;
     private long maxPastDeviceTimestampMinutes = 10L;
+    private long maxOfflineBatchAgeHours = 24L;
     private long maxFutureSkewSeconds = 60L;
     private double minMovementMeters = 5.0;
     private long maxUpdateIntervalMs = 5000L;
@@ -37,6 +38,14 @@ public class LocationProperties {
 
     public void setMaxPastDeviceTimestampMinutes(long maxPastDeviceTimestampMinutes) {
         this.maxPastDeviceTimestampMinutes = maxPastDeviceTimestampMinutes;
+    }
+
+    public long getMaxOfflineBatchAgeHours() {
+        return maxOfflineBatchAgeHours;
+    }
+
+    public void setMaxOfflineBatchAgeHours(long maxOfflineBatchAgeHours) {
+        this.maxOfflineBatchAgeHours = maxOfflineBatchAgeHours;
     }
 
     public long getMaxFutureSkewSeconds() {

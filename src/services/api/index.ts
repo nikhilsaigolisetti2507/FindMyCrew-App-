@@ -5,4 +5,5 @@ export * from './roomApi';
 export * from './invitationApi';
 export * from './memberApi';
 export * from './locationApi';
+export * from './notificationApi';
 export * from './mockApiClient';

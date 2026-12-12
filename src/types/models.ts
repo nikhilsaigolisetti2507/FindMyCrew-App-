@@ -51,6 +51,7 @@ export interface Room {
   memberCount: number;
   activeMemberCount: number;
   isPinned?: boolean;
+  currentUserLocationShared?: boolean;
 }
 
 export interface RoomMember {
@@ -62,8 +63,15 @@ export interface RoomMember {
   membershipStatus?: MembershipStatus;
   joinedAt: string;
   presenceStatus: PresenceStatus;
-  locationStatus?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SHARING_DISABLED' | 'LOCATION_UNAVAILABLE';
+  locationStatus?:
+    | 'LIVE'
+    | 'BUFFERED'
+    | 'STALE'
+    | 'OFFLINE'
+    | 'SHARING_DISABLED'
+    | 'LOCATION_UNAVAILABLE';
   isSharingLocation: boolean;
+  locationShared?: boolean;
   markerColor: string;
   lastSeenAt: string;
 }
@@ -120,9 +128,16 @@ export interface Location {
   placeLabel: string;
   updatedAt: string;
   isSample: boolean;
-  locationStatus?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SHARING_DISABLED' | 'LOCATION_UNAVAILABLE';
+  locationStatus?:
+    | 'LIVE'
+    | 'BUFFERED'
+    | 'STALE'
+    | 'OFFLINE'
+    | 'SHARING_DISABLED'
+    | 'LOCATION_UNAVAILABLE';
   quality?: 'HIGH' | 'MODERATE' | 'LOW' | 'UNAVAILABLE';
   isStale?: boolean;
+  buffered?: boolean;
   online?: boolean;
   updateSequence?: number;
 }
@@ -164,7 +179,28 @@ export interface NotificationItem {
   timestamp: string;
   isRead: boolean;
   type: 'INVITE' | 'ROOM' | 'PRIVACY' | 'SYSTEM';
-  relatedRoomId?: string;
+  eventType?: string;
+  relatedRoomId?: string | null;
+  actorName?: string | null;
+}
+
+export interface NotificationPreference {
+  notificationsEnabled: boolean;
+  roomMembershipAlerts: boolean;
+  locationSharingAlerts: boolean;
+  offlineSyncAlerts: boolean;
+  extendedOfflineAlerts: boolean;
+  updatedAt?: string;
+}
+
+export interface NotificationPageResponse {
+  items: NotificationItem[];
+  unreadCount: number;
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  hasMore: boolean;
 }
 
 export interface OnboardingSlide {

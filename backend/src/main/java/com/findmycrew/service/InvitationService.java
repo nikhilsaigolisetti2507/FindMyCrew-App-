@@ -40,6 +40,7 @@ public class InvitationService {
     private final UserRepository userRepository;
     private final RoomService roomService;
     private final InviteCodeGenerator inviteCodeGenerator;
+    private final NotificationService notificationService;
 
     public InvitationService(
         RoomInvitationRepository invitationRepository,
@@ -47,7 +48,8 @@ public class InvitationService {
         RoomRepository roomRepository,
         UserRepository userRepository,
         RoomService roomService,
-        InviteCodeGenerator inviteCodeGenerator
+        InviteCodeGenerator inviteCodeGenerator,
+        NotificationService notificationService
     ) {
         this.invitationRepository = invitationRepository;
         this.roomMemberRepository = roomMemberRepository;
@@ -55,6 +57,7 @@ public class InvitationService {
         this.userRepository = userRepository;
         this.roomService = roomService;
         this.inviteCodeGenerator = inviteCodeGenerator;
+        this.notificationService = notificationService;
     }
 
     @Transactional
@@ -106,6 +109,10 @@ public class InvitationService {
         if (shouldRotateRoomCode) {
             room.setInviteCode(code);
             roomRepository.save(room);
+        }
+
+        if (invitedUser != null) {
+            notificationService.notifyRoomInvitation(room, invitedUser, requesterMember.getUser());
         }
 
         log.info("Created invitation id={} roomId={} byUserId={}", saved.getId(), roomId, requesterId);

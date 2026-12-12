@@ -42,6 +42,17 @@ public interface RoomMemberRepository extends JpaRepository<RoomMember, UUID> {
     @Query("""
         SELECT rm FROM RoomMember rm
         JOIN FETCH rm.user u
+        WHERE rm.room.id IN :roomIds
+          AND rm.membershipStatus = :status
+        """)
+    List<RoomMember> findAllByRoomIdsAndStatusWithUser(
+        @Param("roomIds") java.util.Collection<UUID> roomIds,
+        @Param("status") MembershipStatus status
+    );
+
+    @Query("""
+        SELECT rm FROM RoomMember rm
+        JOIN FETCH rm.user u
         JOIN FETCH rm.room r
         WHERE rm.room.id = :roomId
           AND rm.user.id = :userId
@@ -64,6 +75,17 @@ public interface RoomMemberRepository extends JpaRepository<RoomMember, UUID> {
     );
 
     long countByRoomIdAndMembershipStatus(UUID roomId, MembershipStatus status);
+
+    @Query("""
+        SELECT rm.room.id, COUNT(rm.id)
+        FROM RoomMember rm
+        WHERE rm.room.id IN :roomIds AND rm.membershipStatus = :status
+        GROUP BY rm.room.id
+        """)
+    List<Object[]> countActiveMembersByRoomIds(
+        @Param("roomIds") java.util.Collection<UUID> roomIds,
+        @Param("status") MembershipStatus status
+    );
 
     long countByRoomIdAndRoleAndMembershipStatus(
         UUID roomId,

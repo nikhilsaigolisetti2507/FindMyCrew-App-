@@ -14,7 +14,7 @@ interface MemberCardProps {
   onPress?: () => void;
 }
 
-export const MemberCard: React.FC<MemberCardProps> = ({
+export const MemberCard: React.FC<MemberCardProps> = React.memo(({
   member,
   location,
   isCurrentUser = false,
@@ -86,7 +86,7 @@ export const MemberCard: React.FC<MemberCardProps> = ({
       </View>
     </TouchableOpacity>
   );
-};
+});
 
 const styles = StyleSheet.create({
   card: {

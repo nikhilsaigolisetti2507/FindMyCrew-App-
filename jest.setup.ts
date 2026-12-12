@@ -98,7 +98,30 @@ jest.mock('expo-location', () => ({
   watchPositionAsync: jest.fn(async () => ({
     remove: jest.fn(),
   })),
+  ActivityType: {
+    Other: 1,
+    AutomotiveNavigation: 2,
+    Fitness: 3,
+    OtherNavigation: 4,
+    Airborne: 5,
+  },
+  hasStartedLocationUpdatesAsync: jest.fn(async () => false),
+  startLocationUpdatesAsync: jest.fn(async () => undefined),
+  stopLocationUpdatesAsync: jest.fn(async () => undefined),
 }));
+
+jest.mock('expo-secure-store', () => {
+  const store = new Map<string, string>();
+  return {
+    setItemAsync: jest.fn(async (k: string, v: string) => {
+      store.set(k, v);
+    }),
+    getItemAsync: jest.fn(async (k: string) => store.get(k) ?? null),
+    deleteItemAsync: jest.fn(async (k: string) => {
+      store.delete(k);
+    }),
+  };
+});
 
 jest.mock('react-native-maps', () => {
   const mockReact = require('react');
@@ -138,5 +161,110 @@ jest.mock('react-native-maps', () => {
     },
     PROVIDER_DEFAULT: 'default',
     PROVIDER_GOOGLE: 'google',
+  };
+});
+
+jest.mock('@react-native-community/netinfo', () => {
+  const defaultState = {
+    isConnected: true,
+    isInternetReachable: true,
+    type: 'wifi',
+  };
+  const fetchMock = jest.fn(async () => defaultState);
+  const addEventListenerMock = jest.fn(() => jest.fn());
+  const refreshMock = jest.fn(async () => defaultState);
+  const netInfoApi = {
+    fetch: fetchMock,
+    addEventListener: addEventListenerMock,
+    refresh: refreshMock,
+  };
+  return {
+    __esModule: true,
+    default: netInfoApi,
+    ...netInfoApi,
+  };
+});
+
+jest.mock('expo-task-manager', () => ({
+  defineTask: jest.fn(),
+  isTaskRegisteredAsync: jest.fn(async () => false),
+  unregisterTaskAsync: jest.fn(async () => undefined),
+}));
+
+jest.mock('expo-notifications', () => ({
+  getPermissionsAsync: jest.fn(async () => ({ status: 'granted', granted: true })),
+  requestPermissionsAsync: jest.fn(async () => ({ status: 'granted', granted: true })),
+  getDevicePushTokenAsync: jest.fn(async () => ({
+    type: 'fcm',
+    data: 'mock-fcm-device-token',
+  })),
+  getExpoPushTokenAsync: jest.fn(async () => ({
+    type: 'expo',
+    data: 'ExponentPushToken[mock]',
+  })),
+  scheduleNotificationAsync: jest.fn(async () => 'mock-notif-id'),
+  setNotificationChannelAsync: jest.fn(async () => null),
+}));
+
+jest.mock('expo-sqlite', () => {
+  const rows: Array<Record<string, any>> = [];
+  return {
+    openDatabaseAsync: jest.fn(async () => ({
+      execAsync: jest.fn(async () => undefined),
+      runAsync: jest.fn(async (sql: string, params: any[] = []) => {
+        if (sql.startsWith('DELETE FROM offline_location_fixes WHERE device_timestamp <')) {
+          const cutoff = Number(params[0] ?? 0);
+          for (let i = rows.length - 1; i >= 0; i--) {
+            if (rows[i].device_timestamp < cutoff) rows.splice(i, 1);
+          }
+        } else if (sql.startsWith('DELETE FROM offline_location_fixes WHERE client_fix_id IN')) {
+          const idSet = new Set(params);
+          for (let i = rows.length - 1; i >= 0; i--) {
+            if (idSet.has(rows[i].client_fix_id)) rows.splice(i, 1);
+          }
+        } else if (sql === 'DELETE FROM offline_location_fixes') {
+          rows.length = 0;
+        } else if (sql.startsWith('INSERT OR IGNORE INTO offline_location_fixes')) {
+          const [
+            client_fix_id,
+            latitude,
+            longitude,
+            accuracy,
+            altitude,
+            speed,
+            heading,
+            device_timestamp,
+            update_sequence,
+            created_at,
+          ] = params;
+          if (!rows.some((r) => r.client_fix_id === client_fix_id)) {
+            rows.push({
+              client_fix_id,
+              latitude,
+              longitude,
+              accuracy,
+              altitude,
+              speed,
+              heading,
+              device_timestamp,
+              update_sequence,
+              created_at,
+            });
+          }
+        }
+        return { changes: 1, lastInsertRowId: rows.length };
+      }),
+      getAllAsync: jest.fn(async (_sql: string, params: any[] = []) => {
+        const limit = Number(params[0] ?? 100);
+        return [...rows]
+          .sort(
+            (a, b) =>
+              a.device_timestamp - b.device_timestamp ||
+              a.update_sequence - b.update_sequence
+          )
+          .slice(0, limit);
+      }),
+      getFirstAsync: jest.fn(async () => ({ count: rows.length })),
+    })),
   };
 });

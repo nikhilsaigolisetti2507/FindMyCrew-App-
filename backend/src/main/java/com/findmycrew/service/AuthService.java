@@ -4,7 +4,9 @@ import com.findmycrew.config.DemoProperties;
 import com.findmycrew.dto.AuthResponseDto;
 import com.findmycrew.dto.ForgotPasswordRequest;
 import com.findmycrew.dto.LoginRequest;
+import com.findmycrew.dto.LogoutRequest;
 import com.findmycrew.dto.MessageResponseDto;
+import com.findmycrew.dto.RefreshTokenRequest;
 import com.findmycrew.dto.RegisterRequest;
 import com.findmycrew.dto.ResetPasswordRequest;
 import com.findmycrew.dto.UserDto;
@@ -15,8 +17,11 @@ import com.findmycrew.exception.ResourceNotFoundException;
 import com.findmycrew.model.PasswordResetToken;
 import com.findmycrew.model.User;
 import com.findmycrew.repository.PasswordResetTokenRepository;
+import com.findmycrew.repository.PushDeviceTokenRepository;
 import com.findmycrew.repository.UserRepository;
 import com.findmycrew.security.JwtService;
+import com.findmycrew.security.TokenSessionService;
+import com.findmycrew.security.UserPrincipal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -24,6 +29,7 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
@@ -44,26 +50,35 @@ public class AuthService {
 
     private final UserRepository userRepository;
     private final PasswordResetTokenRepository resetTokenRepository;
+    private final PushDeviceTokenRepository pushDeviceTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuthenticationManager authenticationManager;
     private final JwtService jwtService;
+    private final TokenSessionService tokenSessionService;
+    private final LocationService locationService;
     private final Environment environment;
     private final DemoProperties demoProperties;
 
     public AuthService(
         UserRepository userRepository,
         PasswordResetTokenRepository resetTokenRepository,
+        PushDeviceTokenRepository pushDeviceTokenRepository,
         PasswordEncoder passwordEncoder,
         AuthenticationManager authenticationManager,
         JwtService jwtService,
+        TokenSessionService tokenSessionService,
+        LocationService locationService,
         Environment environment,
         DemoProperties demoProperties
     ) {
         this.userRepository = userRepository;
         this.resetTokenRepository = resetTokenRepository;
+        this.pushDeviceTokenRepository = pushDeviceTokenRepository;
         this.passwordEncoder = passwordEncoder;
         this.authenticationManager = authenticationManager;
         this.jwtService = jwtService;
+        this.tokenSessionService = tokenSessionService;
+        this.locationService = locationService;
         this.environment = environment;
         this.demoProperties = demoProperties;
     }
@@ -92,16 +107,20 @@ public class AuthService {
 
         User saved = userRepository.save(user);
         JwtService.TokenResult tokenResult = jwtService.generateToken(saved);
+        TokenSessionService.RefreshIssueResult refreshResult = tokenSessionService.issueRefreshToken(saved);
         log.info("Registered new user id={}", saved.getId());
 
         return new AuthResponseDto(
             UserDto.from(saved),
             tokenResult.token(),
             "Bearer",
-            tokenResult.expiresAt()
+            tokenResult.expiresAt(),
+            refreshResult.rawToken(),
+            refreshResult.expiresAt()
         );
     }
 
+    @Transactional
     public AuthResponseDto login(LoginRequest request) {
         String normalizedEmail = request.email().trim().toLowerCase();
 
@@ -116,13 +135,16 @@ public class AuthService {
         );
 
         JwtService.TokenResult tokenResult = jwtService.generateToken(user);
+        TokenSessionService.RefreshIssueResult refreshResult = tokenSessionService.issueRefreshToken(user);
         log.info("User authenticated id={}", user.getId());
 
         return new AuthResponseDto(
             UserDto.from(user),
             tokenResult.token(),
             "Bearer",
-            tokenResult.expiresAt()
+            tokenResult.expiresAt(),
+            refreshResult.rawToken(),
+            refreshResult.expiresAt()
         );
     }
 
@@ -159,14 +181,72 @@ public class AuthService {
         );
 
         JwtService.TokenResult tokenResult = jwtService.generateToken(demoUser);
+        TokenSessionService.RefreshIssueResult refreshResult = tokenSessionService.issueRefreshToken(demoUser);
         log.info("Demo user authenticated id={}", demoUser.getId());
 
         return new AuthResponseDto(
             UserDto.from(demoUser),
             tokenResult.token(),
             "Bearer",
-            tokenResult.expiresAt()
+            tokenResult.expiresAt(),
+            refreshResult.rawToken(),
+            refreshResult.expiresAt()
         );
+    }
+
+    @Transactional(noRollbackFor = ForbiddenException.class)
+    public AuthResponseDto refresh(RefreshTokenRequest request) {
+        TokenSessionService.RotationResult rotated =
+            tokenSessionService.rotateRefreshToken(request.refreshToken());
+        return new AuthResponseDto(
+            UserDto.from(rotated.user()),
+            rotated.accessToken().token(),
+            "Bearer",
+            rotated.accessToken().expiresAt(),
+            rotated.refreshToken().rawToken(),
+            rotated.refreshToken().expiresAt()
+        );
+    }
+
+    @Transactional
+    public MessageResponseDto logout(
+        UserPrincipal principal,
+        String authHeader,
+        LogoutRequest request
+    ) {
+        String rawAccessToken =
+            authHeader != null && authHeader.startsWith("Bearer ")
+                ? authHeader.substring(7).trim()
+                : null;
+        if (rawAccessToken != null && !rawAccessToken.isBlank()) {
+            tokenSessionService.revokeAccessToken(rawAccessToken);
+        }
+
+        UUID userId = principal != null ? principal.getId() : null;
+        if (request != null && request.refreshToken() != null && !request.refreshToken().isBlank()) {
+            UUID resolvedFromRefresh = tokenSessionService
+                .revokeRefreshTokenAndResolveUserId(request.refreshToken())
+                .orElse(null);
+            if (userId == null) {
+                userId = resolvedFromRefresh;
+            }
+        }
+
+        if (userId != null) {
+            tokenSessionService.revokeAllRefreshTokensForUser(userId);
+            String pushToken = request != null && request.pushToken() != null && !request.pushToken().isBlank()
+                ? request.pushToken().trim()
+                : null;
+            pushDeviceTokenRepository.deleteForUserOrToken(userId, pushToken);
+            try {
+                locationService.stopSharing(userId);
+            } catch (Exception ex) {
+                log.debug("Logout sharing stop skipped for userId={}: {}", userId, ex.getMessage());
+            }
+            log.info("Revoked sessions and cleared sharing on logout userId={}", userId);
+        }
+
+        return new MessageResponseDto("Logged out successfully.");
     }
 
     @Transactional
@@ -211,6 +291,7 @@ public class AuthService {
 
         tokenEntity.setUsed(true);
         resetTokenRepository.save(tokenEntity);
+        tokenSessionService.revokeAllRefreshTokensForUser(user.getId());
         log.info("Password updated via reset token for user id={}", user.getId());
 
         return new MessageResponseDto("Password has been reset successfully.");

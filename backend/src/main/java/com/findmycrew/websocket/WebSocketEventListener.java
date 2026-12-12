@@ -36,6 +36,7 @@ public class WebSocketEventListener {
         if (rawUser instanceof Authentication auth
             && auth.getPrincipal() instanceof UserPrincipal principal) {
             sessionRegistry.registerSession(accessor.getSessionId(), principal.getId());
+            locationService.handleUserWebSocketConnected(principal.getId());
             log.debug("WebSocket session connected userId={}", principal.getId());
         }
     }

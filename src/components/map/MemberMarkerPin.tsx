@@ -1,5 +1,6 @@
-import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { MemberLocationStatus } from '../../types';
 import { colors, radius, shadows } from '../../theme';
 
 interface MemberMarkerPinProps {
@@ -7,21 +8,43 @@ interface MemberMarkerPinProps {
   displayName: string;
   color: string;
   isSharing: boolean;
+  profileImageUrl?: string | null;
+  locationStatus?: MemberLocationStatus;
   isCurrentUser?: boolean;
   isSelected?: boolean;
   onPress?: () => void;
 }
 
-export const MemberMarkerPin: React.FC<MemberMarkerPinProps> = ({
+export const MemberMarkerPin: React.FC<MemberMarkerPinProps> = React.memo(({
   initials,
   displayName,
   color,
   isSharing,
+  profileImageUrl,
+  locationStatus,
   isCurrentUser = false,
   isSelected = false,
   onPress,
 }) => {
+  const [imageError, setImageError] = useState(false);
+
+  useEffect(() => {
+    setImageError(false);
+  }, [profileImageUrl]);
+
   const firstName = isCurrentUser ? 'You' : displayName.split(' ')[0];
+  const showPhoto = Boolean(profileImageUrl && !imageError);
+
+  const badgeColor =
+    locationStatus === 'LIVE'
+      ? colors.success
+      : locationStatus === 'BUFFERED' || locationStatus === 'STALE'
+      ? colors.warning
+      : locationStatus === 'OFFLINE'
+      ? colors.textMuted
+      : isSharing
+      ? colors.success
+      : colors.warning;
 
   return (
     <TouchableOpacity
@@ -58,12 +81,21 @@ export const MemberMarkerPin: React.FC<MemberMarkerPinProps> = ({
             },
           ]}
         >
-          <Text style={styles.initials}>{initials}</Text>
+          {showPhoto ? (
+            <Image
+              source={{ uri: profileImageUrl! }}
+              accessibilityLabel={`${displayName} profile photo`}
+              style={styles.avatarImage}
+              onError={() => setImageError(true)}
+            />
+          ) : (
+            <Text style={styles.initials}>{initials}</Text>
+          )}
           <View
             style={[
               styles.liveBadge,
               {
-                backgroundColor: isSharing ? colors.success : colors.warning,
+                backgroundColor: badgeColor,
               },
             ]}
           />
@@ -99,7 +131,54 @@ export const MemberMarkerPin: React.FC<MemberMarkerPinProps> = ({
       </View>
     </TouchableOpacity>
   );
-};
+});
+
+interface ClusterMarkerPinProps {
+  count: number;
+  color: string;
+  onPress?: () => void;
+}
+
+export const ClusterMarkerPin: React.FC<ClusterMarkerPinProps> = React.memo(({
+  count,
+  color,
+  onPress,
+}) => (
+  <TouchableOpacity
+    activeOpacity={0.9}
+    onPress={onPress}
+    disabled={!onPress}
+    style={styles.container}
+  >
+    <View
+      style={[
+        styles.outerHalo,
+        {
+          borderColor: colors.accentPrimary,
+          backgroundColor: 'rgba(120, 149, 121, 0.24)',
+        },
+      ]}
+    >
+      <View
+        style={[
+          styles.circle,
+          shadows.floating,
+          {
+            backgroundColor: colors.accentSecondary,
+            borderColor: color || colors.white,
+          },
+        ]}
+      >
+        <Text style={styles.initials}>{count}</Text>
+      </View>
+    </View>
+    <View style={[styles.labelPill, shadows.card]}>
+      <Text style={styles.labelText} numberOfLines={1}>
+        {count} crew
+      </Text>
+    </View>
+  </TouchableOpacity>
+));
 
 const styles = StyleSheet.create({
   container: {
@@ -118,6 +197,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
+  },
+  avatarImage: {
+    width: 37,
+    height: 37,
+    borderRadius: radius.full,
   },
   initials: {
     color: colors.white,

@@ -1,5 +1,7 @@
 package com.findmycrew.controller;
 
+import com.findmycrew.dto.LocationBatchSyncRequest;
+import com.findmycrew.dto.LocationBatchSyncResponseDto;
 import com.findmycrew.dto.LocationShareStartRequest;
 import com.findmycrew.dto.LocationUpdateRequest;
 import com.findmycrew.dto.MemberLocationDto;
@@ -65,6 +67,14 @@ public class LocationController {
         @Valid @RequestBody LocationUpdateRequest request
     ) {
         return ResponseEntity.ok(locationService.updateLocation(principal.getId(), request, null));
+    }
+
+    @PostMapping("/locations/sync-batch")
+    public ResponseEntity<LocationBatchSyncResponseDto> syncOfflineBatch(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @Valid @RequestBody LocationBatchSyncRequest request
+    ) {
+        return ResponseEntity.ok(locationService.syncOfflineBatch(principal.getId(), request));
     }
 
     @GetMapping({"/rooms/{roomId}/locations", "/rooms/{roomId}/locations/latest"})

@@ -1,0 +1,12 @@
+package com.findmycrew.model;
+
+public enum NotificationEventType {
+    MEMBER_JOINED,
+    MEMBER_LEFT,
+    MEMBER_REMOVED,
+    ROOM_INVITATION,
+    SHARING_STARTED,
+    SHARING_STOPPED,
+    MEMBER_EXTENDED_OFFLINE,
+    LOCATION_RECOVERED_AFTER_SYNC
+}

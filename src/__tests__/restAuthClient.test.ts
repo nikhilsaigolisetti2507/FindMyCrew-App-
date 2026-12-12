@@ -4,20 +4,33 @@ import {
   ApiRequestError,
   checkBackendHealth,
   getApiErrorBannerTitle,
+  isAndroidEmulator,
   resolveApiBaseUrl,
+  resolveWsBaseUrl,
 } from '../services/api/httpClient';
 import { tokenStorage } from '../services/storage/tokenStorage';
 
 describe('restAuthApiService & JWT tokenStorage', () => {
   const originalFetch = globalThis.fetch;
   const originalEnvUrl = process.env.EXPO_PUBLIC_API_BASE_URL;
+  const originalEnvEmulatorUrl = process.env.EXPO_PUBLIC_ANDROID_EMULATOR_API_BASE_URL;
+  const originalEnvPhysicalUrl = process.env.EXPO_PUBLIC_ANDROID_PHYSICAL_API_BASE_URL;
+  const originalEnvMobileUrl = process.env.EXPO_PUBLIC_MOBILE_API_BASE_URL;
   const originalPlatformOS = Platform.OS;
+  const originalPlatformConstants = Platform.constants;
 
   beforeEach(async () => {
     delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    delete process.env.EXPO_PUBLIC_ANDROID_EMULATOR_API_BASE_URL;
+    delete process.env.EXPO_PUBLIC_ANDROID_PHYSICAL_API_BASE_URL;
+    delete process.env.EXPO_PUBLIC_MOBILE_API_BASE_URL;
     Object.defineProperty(Platform, 'OS', {
       configurable: true,
       value: originalPlatformOS,
+    });
+    Object.defineProperty(Platform, 'constants', {
+      configurable: true,
+      value: originalPlatformConstants,
     });
     await tokenStorage.clearToken();
     jest.clearAllMocks();
@@ -30,9 +43,28 @@ describe('restAuthApiService & JWT tokenStorage', () => {
     } else {
       delete process.env.EXPO_PUBLIC_API_BASE_URL;
     }
+    if (originalEnvEmulatorUrl !== undefined) {
+      process.env.EXPO_PUBLIC_ANDROID_EMULATOR_API_BASE_URL = originalEnvEmulatorUrl;
+    } else {
+      delete process.env.EXPO_PUBLIC_ANDROID_EMULATOR_API_BASE_URL;
+    }
+    if (originalEnvPhysicalUrl !== undefined) {
+      process.env.EXPO_PUBLIC_ANDROID_PHYSICAL_API_BASE_URL = originalEnvPhysicalUrl;
+    } else {
+      delete process.env.EXPO_PUBLIC_ANDROID_PHYSICAL_API_BASE_URL;
+    }
+    if (originalEnvMobileUrl !== undefined) {
+      process.env.EXPO_PUBLIC_MOBILE_API_BASE_URL = originalEnvMobileUrl;
+    } else {
+      delete process.env.EXPO_PUBLIC_MOBILE_API_BASE_URL;
+    }
     Object.defineProperty(Platform, 'OS', {
       configurable: true,
       value: originalPlatformOS,
+    });
+    Object.defineProperty(Platform, 'constants', {
+      configurable: true,
+      value: originalPlatformConstants,
     });
   });
 
@@ -423,6 +455,56 @@ describe('restAuthApiService & JWT tokenStorage', () => {
         configurable: true,
         value: prevLocation,
       });
+    }
+  });
+
+  it('separates physical Android URL from emulator URL and never uses 10.0.2.2 on physical phones', () => {
+    const prevSourceCode = NativeModules.SourceCode;
+    try {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+      NativeModules.SourceCode = undefined;
+
+      // Physical Android phone (CPH2707)
+      Object.defineProperty(Platform, 'constants', {
+        configurable: true,
+        value: {
+          Brand: 'OnePlus',
+          Manufacturer: 'OnePlus',
+          Model: 'CPH2707',
+          Fingerprint:
+            'OnePlus/CPH2707IN/OP6131L1:16/UKQ1.231108.001/V.R4T2.430cd91-1c01564-1c1392c:user/release-keys',
+        },
+      });
+      expect(isAndroidEmulator()).toBe(false);
+
+      // Even without physical env var, a physical device must not fall back to 10.0.2.2.
+      expect(resolveApiBaseUrl()).not.toBe('http://10.0.2.2:8080/api');
+
+      process.env.EXPO_PUBLIC_ANDROID_EMULATOR_API_BASE_URL = 'http://10.0.2.2:8080/api';
+      process.env.EXPO_PUBLIC_ANDROID_PHYSICAL_API_BASE_URL = 'http://192.168.1.50:8080/api';
+      expect(resolveApiBaseUrl()).toBe('http://192.168.1.50:8080/api');
+      expect(resolveWsBaseUrl()).toBe('ws://192.168.1.50:8080/ws');
+
+      // Android emulator
+      Object.defineProperty(Platform, 'constants', {
+        configurable: true,
+        value: {
+          Brand: 'google',
+          Manufacturer: 'Google',
+          Model: 'sdk_gphone64_x86_64',
+          Fingerprint: 'google/sdk_gphone64_x86_64/emu64xa:16/BP22.250325.006/123456:userdebug/dev-keys',
+        },
+      });
+      expect(isAndroidEmulator()).toBe(true);
+      expect(resolveApiBaseUrl()).toBe('http://10.0.2.2:8080/api');
+      expect(resolveWsBaseUrl()).toBe('ws://10.0.2.2:8080/ws');
+
+      // Production override ignores private LAN IPs completely
+      process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.findmycrew.app/api';
+      expect(resolveApiBaseUrl()).toBe('https://api.findmycrew.app/api');
+      expect(resolveWsBaseUrl()).toBe('wss://api.findmycrew.app/ws');
+    } finally {
+      NativeModules.SourceCode = prevSourceCode;
     }
   });
 });

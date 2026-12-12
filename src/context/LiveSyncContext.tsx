@@ -7,25 +7,34 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { Platform } from 'react-native';
 import {
+  BatchSyncFlushResult,
   DeviceLocation,
   Location,
   LocationBroadcastEventDto,
   LocationUpdateRequestDto,
   MemberLocationDto,
   MemberLocationStatus,
+  NativeBackgroundSyncStatus,
   PresenceStatus,
   RoomLocationSnapshotDto,
   SharingStatusDto,
   WebSocketConnectionState,
 } from '../types';
 import {
+  backgroundLocationCoordinator,
   evaluateLocationTransmission,
   FRESH_LOCATION_MAX_AGE_MS,
   locationApiService,
+  locationPermissionService,
   locationWebSocketClient,
   mapStatusToPresence,
   memberLocationDtoToMapLocation,
+  offlineLocationQueue,
+  refreshAccessTokenSingleFlight,
+  resolveApiBaseUrl,
+  tokenStorage,
   validateDeviceLocation,
 } from '../services';
 import { useAuth } from './AuthContext';
@@ -51,19 +60,84 @@ interface LiveSyncContextValue {
   wsConnectionState: WebSocketConnectionState;
   syncError: string | null;
   lastSyncedAt: string | null;
+  pendingOfflineCount: number;
+  isFlushingOfflineQueue: boolean;
+  backgroundTrackingStatus: NativeBackgroundSyncStatus | null;
   roomSnapshotsByRoomId: Record<string, RoomLocationSnapshotDto>;
+  roomLocationsByRoomId: Record<string, Record<string, MemberLocationDto>>;
   memberLocationsByUserId: Record<string, MemberLocationDto>;
   memberMapLocationsByUserId: Record<string, Location>;
   memberPresenceByUserId: Record<string, MemberPresenceSummary>;
+  getRoomMemberLocations: (roomId: string) => Record<string, MemberLocationDto>;
+  getRoomMapLocations: (roomId: string) => Record<string, Location>;
+  getRoomMemberPresence: (roomId: string) => Record<string, MemberPresenceSummary>;
   startLocationSharing: () => Promise<boolean>;
   stopLocationSharing: () => Promise<void>;
   refreshSharingStatus: () => Promise<SharingStatusDto | null>;
   refreshRoomLocations: (roomId: string) => Promise<RoomLocationSnapshotDto | null>;
   resyncAllSubscribedRooms: () => Promise<void>;
+  flushOfflineQueueNow: () => Promise<BatchSyncFlushResult>;
+  refreshBackgroundSyncStatus: () => Promise<NativeBackgroundSyncStatus>;
   clearSyncError: () => void;
 }
 
 const LiveSyncContext = createContext<LiveSyncContextValue | undefined>(undefined);
+
+const EMPTY_MEMBER_DTOS: Record<string, MemberLocationDto> = {};
+const EMPTY_MAP_LOCATIONS: Record<string, Location> = {};
+const EMPTY_PRESENCE_MAP: Record<string, MemberPresenceSummary> = {};
+
+function sanitizeIncomingMemberDto(dto: MemberLocationDto): MemberLocationDto {
+  if (dto.latitude === null || dto.longitude === null) {
+    return dto;
+  }
+  const coordsValid =
+    Number.isFinite(dto.latitude) &&
+    Number.isFinite(dto.longitude) &&
+    dto.latitude >= -90 &&
+    dto.latitude <= 90 &&
+    dto.longitude >= -180 &&
+    dto.longitude <= 180;
+
+  if (coordsValid) {
+    return dto;
+  }
+  return {
+    ...dto,
+    latitude: null,
+    longitude: null,
+    accuracy: null,
+    quality: 'UNAVAILABLE',
+    altitude: null,
+    speed: null,
+    heading: null,
+    status: dto.sharingEnabled ? 'LOCATION_UNAVAILABLE' : 'SHARING_DISABLED',
+    online: false,
+  };
+}
+
+function shouldAcceptIncomingMemberDto(
+  existing: MemberLocationDto | undefined,
+  incoming: MemberLocationDto,
+  forceOverride: boolean
+): boolean {
+  if (forceOverride || !existing) {
+    return true;
+  }
+  const incomingSeq = incoming.updateSequence ?? 0;
+  const existingSeq = existing.updateSequence ?? 0;
+  if (incomingSeq > 0 && existingSeq > 0 && incomingSeq < existingSeq) {
+    return false;
+  }
+  if (incoming.deviceTimestamp && existing.deviceTimestamp) {
+    const incomingMs = Date.parse(incoming.deviceTimestamp);
+    const existingMs = Date.parse(existing.deviceTimestamp);
+    if (!Number.isNaN(incomingMs) && !Number.isNaN(existingMs) && incomingMs < existingMs) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function computeEffectiveMemberStatus(
   dto: MemberLocationDto,
@@ -113,7 +187,9 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
     permissionDetails,
     currentLocation,
     appStateStatus,
+    isNetworkConnected,
     acquireForegroundWatch,
+    checkPermissionStatus,
     refreshLocation,
     openConsentPrompt,
   } = useLocationContext();
@@ -126,8 +202,15 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
     useState<WebSocketConnectionState>('DISCONNECTED');
   const [syncError, setSyncError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
+  const [isFlushingOfflineQueue, setIsFlushingOfflineQueue] = useState(false);
+  const [backgroundTrackingStatus, setBackgroundTrackingStatus] =
+    useState<NativeBackgroundSyncStatus | null>(null);
   const [roomSnapshotsByRoomId, setRoomSnapshotsByRoomId] = useState<
     Record<string, RoomLocationSnapshotDto>
+  >({});
+  const [roomLocationsByRoomId, setRoomLocationsByRoomId] = useState<
+    Record<string, Record<string, MemberLocationDto>>
   >({});
   const [memberLocationsByUserId, setMemberLocationsByUserId] = useState<
     Record<string, MemberLocationDto>
@@ -142,8 +225,13 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
   const sequenceRef = useRef<number>(0);
   const transmitInFlightRef = useRef<boolean>(false);
   const prevWsStateRef = useRef<WebSocketConnectionState>('DISCONNECTED');
+  const prevNetworkConnectedRef = useRef<boolean>(isNetworkConnected);
   const roomsRef = useRef(rooms);
   roomsRef.current = rooms;
+  const isSharingEnabledRef = useRef(isSharingEnabled);
+  isSharingEnabledRef.current = isSharingEnabled;
+  const isNetworkConnectedRef = useRef(isNetworkConnected);
+  isNetworkConnectedRef.current = isNetworkConnected;
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -154,28 +242,74 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const clearSyncError = useCallback(() => setSyncError(null), []);
 
-  const mergeMemberDto = useCallback(
-    (dto: MemberLocationDto, forceOverride = false) => {
+  const mergeRoomMemberDto = useCallback(
+    (roomId: string, rawDto: MemberLocationDto, forceOverride = false) => {
+      const dto = sanitizeIncomingMemberDto(rawDto);
+      setRoomLocationsByRoomId((prev) => {
+        const roomMap = prev[roomId] ?? {};
+        const existing = roomMap[dto.userId];
+        if (!shouldAcceptIncomingMemberDto(existing, dto, forceOverride)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [roomId]: {
+            ...roomMap,
+            [dto.userId]: dto,
+          },
+        };
+      });
       setMemberLocationsByUserId((prev) => {
         const existing = prev[dto.userId];
-        if (!forceOverride && existing) {
-          const incomingSeq = dto.updateSequence ?? 0;
-          const existingSeq = existing.updateSequence ?? 0;
-          if (incomingSeq > 0 && existingSeq > 0 && incomingSeq < existingSeq) {
-            return prev;
-          }
-          if (
-            dto.deviceTimestamp &&
-            existing.deviceTimestamp &&
-            Date.parse(dto.deviceTimestamp) < Date.parse(existing.deviceTimestamp)
-          ) {
-            return prev;
-          }
+        if (!shouldAcceptIncomingMemberDto(existing, dto, forceOverride)) {
+          return prev;
         }
         return {
           ...prev,
           [dto.userId]: dto,
         };
+      });
+    },
+    []
+  );
+
+  const mergeMemberDto = useCallback(
+    (rawDto: MemberLocationDto, forceOverride = false) => {
+      const dto = sanitizeIncomingMemberDto(rawDto);
+      setMemberLocationsByUserId((prev) => {
+        const existing = prev[dto.userId];
+        if (!shouldAcceptIncomingMemberDto(existing, dto, forceOverride)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [dto.userId]: dto,
+        };
+      });
+      setRoomLocationsByRoomId((prev) => {
+        const next: Record<string, Record<string, MemberLocationDto>> = {};
+        let changed = false;
+        roomsRef.current.forEach((room) => {
+          const roomMap = prev[room.id] ?? {};
+          const existing = roomMap[dto.userId];
+          if (shouldAcceptIncomingMemberDto(existing, dto, forceOverride)) {
+            changed = true;
+            next[room.id] = {
+              ...roomMap,
+              [dto.userId]: existing
+                ? { ...dto, markerColor: existing.markerColor || dto.markerColor }
+                : dto,
+            };
+          } else {
+            next[room.id] = roomMap;
+          }
+        });
+        Object.keys(prev).forEach((rid) => {
+          if (!next[rid]) {
+            next[rid] = prev[rid];
+          }
+        });
+        return changed ? next : prev;
       });
     },
     []
@@ -188,19 +322,35 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
         const snapshot = await locationApiService.getRoomLocationsSnapshot(roomId);
         if (!isMountedRef.current) return null;
 
+        const sanitizedMembers = snapshot.members.map(sanitizeIncomingMemberDto);
+        const sanitizedSnapshot: RoomLocationSnapshotDto = {
+          ...snapshot,
+          members: sanitizedMembers,
+        };
+
         setRoomSnapshotsByRoomId((prev) => ({
           ...prev,
-          [roomId]: snapshot,
+          [roomId]: sanitizedSnapshot,
         }));
+        setRoomLocationsByRoomId((prev) => {
+          const roomMap: Record<string, MemberLocationDto> = {};
+          sanitizedMembers.forEach((m) => {
+            roomMap[m.userId] = m;
+          });
+          return {
+            ...prev,
+            [roomId]: roomMap,
+          };
+        });
         setMemberLocationsByUserId((prev) => {
           const next = { ...prev };
-          snapshot.members.forEach((m) => {
+          sanitizedMembers.forEach((m) => {
             next[m.userId] = m;
           });
           return next;
         });
         setLastSyncedAt(snapshot.serverTime || new Date().toISOString());
-        return snapshot;
+        return sanitizedSnapshot;
       } catch (err) {
         const message =
           err instanceof Error
@@ -223,23 +373,132 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
     );
   }, [isAuthenticated, refreshRoomLocations, user]);
 
+  const refreshBackgroundSyncStatus =
+    useCallback(async (): Promise<NativeBackgroundSyncStatus> => {
+      const status = await backgroundLocationCoordinator.getStatus(
+        isNetworkConnectedRef.current
+      );
+      if (isMountedRef.current) {
+        setBackgroundTrackingStatus(status);
+        setPendingOfflineCount(status.pendingQueueCount);
+      }
+      return status;
+    }, []);
+
+  const flushOfflineQueueNow =
+    useCallback(async (): Promise<BatchSyncFlushResult> => {
+      if (!isAuthenticated || !user || !isSharingEnabledRef.current) {
+        await refreshBackgroundSyncStatus();
+        return {
+          syncedCount: 0,
+          remainingCount: 0,
+          online: isNetworkConnectedRef.current,
+          error: null,
+        };
+      }
+      if (!isNetworkConnectedRef.current) {
+        const status = await refreshBackgroundSyncStatus();
+        return {
+          syncedCount: 0,
+          remainingCount: status.pendingQueueCount,
+          online: false,
+          error: null,
+        };
+      }
+
+      if (isMountedRef.current) {
+        setIsFlushingOfflineQueue(true);
+      }
+      try {
+        const result = await backgroundLocationCoordinator.flushAllOfflineQueues();
+        if (!isMountedRef.current) return result;
+        setPendingOfflineCount(result.remainingCount);
+        if (result.latestLocation) {
+          mergeMemberDto(result.latestLocation, false);
+          setLastSyncedAt(
+            result.latestLocation.serverReceivedAt ?? new Date().toISOString()
+          );
+        }
+        if (result.error) {
+          setSyncError(result.error);
+        } else if (result.syncedCount > 0) {
+          setSyncError(null);
+          resyncAllSubscribedRooms().catch(() => undefined);
+        }
+        refreshBackgroundSyncStatus().catch(() => undefined);
+        return result;
+      } finally {
+        if (isMountedRef.current) {
+          setIsFlushingOfflineQueue(false);
+        }
+      }
+    }, [
+      isAuthenticated,
+      mergeMemberDto,
+      refreshBackgroundSyncStatus,
+      resyncAllSubscribedRooms,
+      user,
+    ]);
+
   const refreshSharingStatus =
     useCallback(async (): Promise<SharingStatusDto | null> => {
       if (!isAuthenticated || !user) return null;
       try {
         const status = await locationApiService.getSharingStatus();
         if (!isMountedRef.current) return null;
+        const enabled = Boolean(status.sharingEnabled);
         setSharingStatus(status);
-        setIsSharingEnabled(Boolean(status.sharingEnabled));
-        syncCrewSettingsSharing(Boolean(status.sharingEnabled));
+        setIsSharingEnabled(enabled);
+        syncCrewSettingsSharing(enabled);
         if (status.latestLocation) {
           mergeMemberDto(status.latestLocation, true);
         }
+
+        if (enabled && Platform.OS !== 'web') {
+          const [permDetails, token, refreshToken] = await Promise.all([
+            locationPermissionService.getPermissionDetails(),
+            tokenStorage.getToken(),
+            tokenStorage.getRefreshToken(),
+          ]);
+          if (token && permDetails.granted) {
+            const baseUrl = resolveApiBaseUrl();
+            backgroundLocationCoordinator
+              .start({
+                apiBaseUrl: baseUrl,
+                authToken: token,
+              })
+              .then(() =>
+                backgroundLocationCoordinator.syncAuthConfig(
+                  baseUrl,
+                  token,
+                  refreshToken
+                )
+              )
+              .then(() => refreshBackgroundSyncStatus())
+              .catch(() => undefined);
+          } else if (token) {
+            // Never start ForegroundService(type=location) on launch before OS location permission is granted.
+            refreshBackgroundSyncStatus().catch(() => undefined);
+          }
+        } else if (!enabled) {
+          backgroundLocationCoordinator
+            .stop()
+            .then(() => refreshBackgroundSyncStatus())
+            .catch(() => undefined);
+        }
+
         return status;
       } catch {
+        refreshBackgroundSyncStatus().catch(() => undefined);
         return null;
       }
-    }, [isAuthenticated, mergeMemberDto, syncCrewSettingsSharing, user]);
+    }, [
+      isAuthenticated,
+      mergeMemberDto,
+      refreshBackgroundSyncStatus,
+      syncCrewSettingsSharing,
+      user,
+    ]);
 
   // Monitor WebSocket connection state and recover REST snapshots after reconnection
   useEffect(() => {
@@ -256,12 +515,32 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
           roomsRef.current.length > 0
         ) {
           resyncAllSubscribedRooms().catch(() => undefined);
+          if (isSharingEnabledRef.current) {
+            refreshLocation({ highAccuracy: true, refinePoorAccuracy: false }).catch(
+              () => undefined
+            );
+          }
         }
       }
     );
 
     const unsubErrors = locationWebSocketClient.subscribeErrors((wsErr) => {
       if (!isMountedRef.current) return;
+      const errText = `${wsErr.code ?? ''} ${wsErr.message ?? ''}`.toLowerCase();
+      if (
+        errText.includes('token_expired') ||
+        errText.includes('expired') ||
+        errText.includes('unauthorized')
+      ) {
+        refreshAccessTokenSingleFlight()
+          .then((newToken) => {
+            if (newToken) {
+              return locationWebSocketClient.reconnectKeepingSubscriptions();
+            }
+            return undefined;
+          })
+          .catch(() => undefined);
+      }
       setSyncError(wsErr.message);
     });
 
@@ -269,7 +548,7 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
       unsubState();
       unsubErrors();
     };
-  }, [resyncAllSubscribedRooms]);
+  }, [refreshLocation, resyncAllSubscribedRooms]);
 
   // Load initial sharing status (default OFF) and tear down everything cleanly on logout
   useEffect(() => {
@@ -278,18 +557,121 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
       syncCrewSettingsSharing(false);
       setSharingStatus(null);
       setRoomSnapshotsByRoomId({});
+      setRoomLocationsByRoomId({});
       setMemberLocationsByUserId({});
       setSyncError(null);
       setLastSyncedAt(null);
+      setPendingOfflineCount(0);
+      setBackgroundTrackingStatus(null);
       lastSentLocationRef.current = null;
       lastSentAtRef.current = null;
       sequenceRef.current = 0;
       locationWebSocketClient.disconnect(true).catch(() => undefined);
+      backgroundLocationCoordinator.stop().catch(() => undefined);
       return;
     }
 
     refreshSharingStatus().catch(() => undefined);
-  }, [isAuthenticated, refreshSharingStatus, syncCrewSettingsSharing, user]);
+    refreshBackgroundSyncStatus().catch(() => undefined);
+  }, [
+    isAuthenticated,
+    refreshBackgroundSyncStatus,
+    refreshSharingStatus,
+    syncCrewSettingsSharing,
+    user,
+  ]);
+
+  const prevPermissionGrantedRef = useRef(permissionDetails.granted);
+  useEffect(() => {
+    const prevGranted = prevPermissionGrantedRef.current;
+    prevPermissionGrantedRef.current = permissionDetails.granted;
+    if (
+      !prevGranted &&
+      permissionDetails.granted &&
+      isAuthenticated &&
+      user &&
+      isSharingEnabled &&
+      Platform.OS !== 'web'
+    ) {
+      refreshSharingStatus().catch(() => undefined);
+    }
+  }, [
+    isAuthenticated,
+    isSharingEnabled,
+    permissionDetails.granted,
+    refreshSharingStatus,
+    user,
+  ]);
+
+  // Listen for native Android notification Stop Sharing and background WorkManager queue sync events
+  useEffect(() => {
+    const unsubNative = backgroundLocationCoordinator.subscribeNativeEvents({
+      onNativeSharingStopped: () => {
+        if (!isMountedRef.current) return;
+        setIsSharingEnabled(false);
+        syncCrewSettingsSharing(false);
+        setPendingOfflineCount(0);
+        lastSentLocationRef.current = null;
+        lastSentAtRef.current = null;
+        refreshSharingStatus().catch(() => undefined);
+        refreshBackgroundSyncStatus().catch(() => undefined);
+      },
+      onNativeQueueSynced: () => {
+        if (!isMountedRef.current) return;
+        refreshBackgroundSyncStatus().catch(() => undefined);
+        resyncAllSubscribedRooms().catch(() => undefined);
+      },
+    });
+    return unsubNative;
+  }, [
+    refreshBackgroundSyncStatus,
+    refreshSharingStatus,
+    resyncAllSubscribedRooms,
+    syncCrewSettingsSharing,
+  ]);
+
+  // Automatically flush queued offline GPS fixes when connectivity returns or app resumes foreground
+  useEffect(() => {
+    const wasOnline = prevNetworkConnectedRef.current;
+    prevNetworkConnectedRef.current = isNetworkConnected;
+
+    if (!isAuthenticated || !user) return;
+    refreshBackgroundSyncStatus().catch(() => undefined);
+
+    if (
+      isNetworkConnected &&
+      isSharingEnabled &&
+      (!wasOnline || appStateStatus === 'active')
+    ) {
+      if (!wasOnline) {
+        locationWebSocketClient.connect().catch(() => undefined);
+      }
+      flushOfflineQueueNow().then((res) => {
+        if (!wasOnline && isMountedRef.current && res.syncedCount > 0) {
+          showToast(
+            'Offline GPS Synced',
+            `Synced ${res.syncedCount} buffered location fix(es) to your crew.`,
+            'success'
+          );
+        }
+      });
+      if (!wasOnline) {
+        refreshLocation({ highAccuracy: true, refinePoorAccuracy: false }).catch(
+          () => undefined
+        );
+      }
+    }
+  }, [
+    appStateStatus,
+    flushOfflineQueueNow,
+    isAuthenticated,
+    isNetworkConnected,
+    isSharingEnabled,
+    refreshBackgroundSyncStatus,
+    refreshLocation,
+    showToast,
+    user,
+  ]);
 
   // Subscribe to authorized room streams + fetch initial snapshots when room memberships change
   const roomIdsKey = useMemo(
@@ -310,46 +692,117 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     const activeIds = roomIdsKey.split(',').filter(Boolean);
+    const activeIdSet = new Set(activeIds);
+
+    setRoomLocationsByRoomId((prev) => {
+      const next: Record<string, Record<string, MemberLocationDto>> = {};
+      let changed = false;
+      Object.entries(prev).forEach(([rid, membersMap]) => {
+        if (activeIdSet.has(rid)) {
+          next[rid] = membersMap;
+        } else {
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+    setRoomSnapshotsByRoomId((prev) => {
+      const next: Record<string, RoomLocationSnapshotDto> = {};
+      let changed = false;
+      Object.entries(prev).forEach(([rid, snap]) => {
+        if (activeIdSet.has(rid)) {
+          next[rid] = snap;
+        } else {
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+
     locationWebSocketClient.connect().catch(() => undefined);
 
-    const handleRoomEvent = (event: LocationBroadcastEventDto) => {
-      if (!isMountedRef.current) return;
-      setLastSyncedAt(event.eventTimestamp || new Date().toISOString());
-
-      if (event.eventType === 'ROOM_DELETED') {
-        setRoomSnapshotsByRoomId((prev) => {
-          const clone = { ...prev };
-          delete clone[event.roomId];
-          return clone;
-        });
-        refreshRooms().catch(() => undefined);
-        return;
-      }
-
-      if (
-        event.eventType === 'MEMBER_LEFT_ROOM' ||
-        event.eventType === 'MEMBER_REMOVED'
-      ) {
-        if (event.userId && event.userId === user.id) {
-          refreshRooms().catch(() => undefined);
-        } else {
-          fetchRoomDetails(event.roomId).catch(() => undefined);
-          refreshRoomLocations(event.roomId).catch(() => undefined);
+    const createRoomEventHandler =
+      (subscribedRoomId: string) => (event: LocationBroadcastEventDto) => {
+        if (!isMountedRef.current) return;
+        const targetRoomId = event.roomId || subscribedRoomId;
+        if (targetRoomId !== subscribedRoomId) {
+          return;
         }
-        return;
-      }
+        setLastSyncedAt(event.eventTimestamp || new Date().toISOString());
 
-      if (event.memberLocation) {
-        const force =
-          event.eventType === 'SHARING_STOPPED' ||
-          event.eventType === 'MEMBER_OFFLINE';
-        mergeMemberDto(event.memberLocation, force);
-      }
-    };
+        if (event.eventType === 'ROOM_DELETED') {
+          setRoomSnapshotsByRoomId((prev) => {
+            const clone = { ...prev };
+            delete clone[targetRoomId];
+            return clone;
+          });
+          setRoomLocationsByRoomId((prev) => {
+            const clone = { ...prev };
+            delete clone[targetRoomId];
+            return clone;
+          });
+          refreshRooms().catch(() => undefined);
+          return;
+        }
+
+        if (
+          event.eventType === 'MEMBER_LEFT_ROOM' ||
+          event.eventType === 'MEMBER_REMOVED'
+        ) {
+          if (event.userId && event.userId === user.id) {
+            setRoomSnapshotsByRoomId((prev) => {
+              const clone = { ...prev };
+              delete clone[targetRoomId];
+              return clone;
+            });
+            setRoomLocationsByRoomId((prev) => {
+              const clone = { ...prev };
+              delete clone[targetRoomId];
+              return clone;
+            });
+            refreshRooms().catch(() => undefined);
+          } else {
+            if (event.userId) {
+              const leftUserId = event.userId;
+              setRoomLocationsByRoomId((prev) => {
+                const roomMap = prev[targetRoomId];
+                if (!roomMap || !roomMap[leftUserId]) return prev;
+                const nextRoomMap = { ...roomMap };
+                delete nextRoomMap[leftUserId];
+                return {
+                  ...prev,
+                  [targetRoomId]: nextRoomMap,
+                };
+              });
+            }
+            fetchRoomDetails(targetRoomId).catch(() => undefined);
+            refreshRoomLocations(targetRoomId).catch(() => undefined);
+          }
+          return;
+        }
+
+        if (event.eventType === 'MEMBER_JOINED_ROOM') {
+          if (event.memberLocation) {
+            mergeRoomMemberDto(targetRoomId, event.memberLocation, true);
+          }
+          fetchRoomDetails(targetRoomId).catch(() => undefined);
+          return;
+        }
+
+        if (event.memberLocation) {
+          const force =
+            event.eventType === 'SHARING_STOPPED' ||
+            event.eventType === 'MEMBER_OFFLINE';
+          mergeRoomMemberDto(targetRoomId, event.memberLocation, force);
+        }
+      };
 
     const unsubscribers = activeIds.map((rid) => {
       refreshRoomLocations(rid).catch(() => undefined);
-      return locationWebSocketClient.subscribeRoomLocations(rid, handleRoomEvent);
+      return locationWebSocketClient.subscribeRoomLocations(
+        rid,
+        createRoomEventHandler(rid)
+      );
     });
 
     return () => {
@@ -358,7 +811,7 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [
     fetchRoomDetails,
     isAuthenticated,
-    mergeMemberDto,
+    mergeRoomMemberDto,
     refreshRoomLocations,
     refreshRooms,
     roomIdsKey,
@@ -396,39 +849,68 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
 
       transmitInFlightRef.current = true;
       const nextSeq = ++sequenceRef.current;
-      const payload: LocationUpdateRequestDto = {
-        latitude: loc.latitude,
-        longitude: loc.longitude,
-        accuracy: loc.accuracy,
-        altitude: loc.altitude,
-        speed: loc.speed,
-        heading: loc.heading,
-        deviceTimestamp: loc.timestamp,
-        updateSequence: nextSeq,
-      };
-
-      lastSentLocationRef.current = loc;
-      lastSentAtRef.current = Date.now();
 
       try {
+        // Offline GPS buffering: capture fix locally in persistent queue when offline
+        if (!isNetworkConnectedRef.current) {
+          const queued = await offlineLocationQueue.enqueueFix(loc, nextSeq);
+          if (queued) {
+            lastSentLocationRef.current = loc;
+            lastSentAtRef.current = Date.now();
+          }
+          if (isMountedRef.current) {
+            setSyncError(null);
+            await refreshBackgroundSyncStatus();
+          }
+          return;
+        }
+
+        // Flush any previously buffered offline points chronologically before sending a fresh live update
+        const pendingBefore = await offlineLocationQueue.getPendingCount();
+        if (pendingBefore > 0) {
+          await backgroundLocationCoordinator.flushAllOfflineQueues();
+        }
+
+        const payload: LocationUpdateRequestDto = {
+          latitude: loc.latitude,
+          longitude: loc.longitude,
+          accuracy: loc.accuracy,
+          altitude: loc.altitude,
+          speed: loc.speed,
+          heading: loc.heading,
+          deviceTimestamp: loc.timestamp,
+          updateSequence: nextSeq,
+        };
+
         const sentViaWs = locationWebSocketClient.publishLocationUpdate(
           activeRooms[0].id,
           payload
         );
         if (sentViaWs) {
+          lastSentLocationRef.current = loc;
+          lastSentAtRef.current = Date.now();
           setSyncError(null);
           setLastSyncedAt(new Date().toISOString());
           return;
         }
-        // Fallback smoothly to REST if WebSocket is reconnecting
+
         const updatedDto = await locationApiService.updateLocation(payload);
+        lastSentLocationRef.current = loc;
+        lastSentAtRef.current = Date.now();
         if (isMountedRef.current) {
           mergeMemberDto(updatedDto, false);
           setSyncError(null);
           setLastSyncedAt(updatedDto.serverReceivedAt ?? new Date().toISOString());
         }
       } catch (err) {
+        // Buffer failed live fix locally so intermittent cellular drops are synced later cleanly
+        const queued = await offlineLocationQueue.enqueueFix(loc, nextSeq);
+        if (queued) {
+          lastSentLocationRef.current = loc;
+          lastSentAtRef.current = Date.now();
+        }
         if (isMountedRef.current) {
+          await refreshBackgroundSyncStatus();
           setSyncError(
             err instanceof Error ? err.message : 'Unable to sync GPS update.'
           );
@@ -437,7 +919,7 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
         transmitInFlightRef.current = false;
       }
     },
-    [isAuthenticated, isSharingEnabled, mergeMemberDto, user]
+    [isAuthenticated, isSharingEnabled, mergeMemberDto, refreshBackgroundSyncStatus, user]
   );
 
   // Foreground watch strictly while sharing is ON & app is in foreground (Phase 7 owns background)
@@ -564,6 +1046,32 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
         mergeMemberDto(status.latestLocation, true);
       }
 
+      if (status.sharingEnabled && Platform.OS !== 'web') {
+        if (!permissionDetails.backgroundGranted) {
+          await locationPermissionService.requestBackgroundPermission();
+          await checkPermissionStatus();
+        } else {
+          await locationPermissionService.ensureNotificationPermission();
+        }
+        const [token, refreshToken] = await Promise.all([
+          tokenStorage.getToken(),
+          tokenStorage.getRefreshToken(),
+        ]);
+        if (token) {
+          const baseUrl = resolveApiBaseUrl();
+          await backgroundLocationCoordinator.start({
+            apiBaseUrl: baseUrl,
+            authToken: token,
+          });
+          await backgroundLocationCoordinator.syncAuthConfig(
+            baseUrl,
+            token,
+            refreshToken
+          );
+        }
+      }
+      await refreshBackgroundSyncStatus();
+
       resyncAllSubscribedRooms().catch(() => undefined);
       refreshRooms().catch(() => undefined);
       return true;
@@ -583,13 +1091,16 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     }
   }, [
+    checkPermissionStatus,
     currentLocation,
     isAuthenticated,
     mergeMemberDto,
     openConsentPrompt,
+    permissionDetails.backgroundGranted,
     permissionDetails.granted,
     permissionDetails.servicesEnabled,
     permissionDetails.supported,
+    refreshBackgroundSyncStatus,
     refreshLocation,
     refreshRooms,
     resyncAllSubscribedRooms,
@@ -602,8 +1113,12 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
     setIsTogglingSharing(true);
     setIsSharingEnabled(false);
     syncCrewSettingsSharing(false);
+    setPendingOfflineCount(0);
     lastSentLocationRef.current = null;
     lastSentAtRef.current = null;
+
+    await backgroundLocationCoordinator.stop().catch(() => undefined);
+    refreshBackgroundSyncStatus().catch(() => undefined);
 
     const primaryRoomId = roomsRef.current[0]?.id;
     if (primaryRoomId && locationWebSocketClient.isConnected()) {
@@ -618,26 +1133,47 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
       setSyncError(null);
 
       if (user) {
+        const stoppedAtIso = status.lastUpdated ?? new Date().toISOString();
+        const clearMemberEntry = (existing: MemberLocationDto): MemberLocationDto => ({
+          ...existing,
+          sharingEnabled: false,
+          status: 'SHARING_DISABLED',
+          online: false,
+          latitude: null,
+          longitude: null,
+          accuracy: null,
+          quality: 'UNAVAILABLE',
+          altitude: null,
+          speed: null,
+          heading: null,
+          deviceTimestamp: null,
+          serverReceivedAt: stoppedAtIso,
+        });
+
+        setRoomLocationsByRoomId((prev) => {
+          const next: Record<string, Record<string, MemberLocationDto>> = {};
+          let changed = false;
+          Object.entries(prev).forEach(([rid, roomMap]) => {
+            const existing = roomMap[user.id];
+            if (existing) {
+              changed = true;
+              next[rid] = {
+                ...roomMap,
+                [user.id]: clearMemberEntry(existing),
+              };
+            } else {
+              next[rid] = roomMap;
+            }
+          });
+          return changed ? next : prev;
+        });
+
         setMemberLocationsByUserId((prev) => {
           const existing = prev[user.id];
           if (!existing) return prev;
           return {
             ...prev,
-            [user.id]: {
-              ...existing,
-              sharingEnabled: false,
-              status: 'SHARING_DISABLED',
-              online: false,
-              latitude: null,
-              longitude: null,
-              accuracy: null,
-              quality: 'UNAVAILABLE',
-              altitude: null,
-              speed: null,
-              heading: null,
-              deviceTimestamp: null,
-              serverReceivedAt: status.lastUpdated ?? new Date().toISOString(),
-            },
+            [user.id]: clearMemberEntry(existing),
           };
         });
       }
@@ -655,6 +1191,79 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [refreshRooms, syncCrewSettingsSharing, user]);
 
+  const roomDerivedByRoomId = useMemo(() => {
+    const derived: Record<
+      string,
+      {
+        mapLocations: Record<string, Location>;
+        presence: Record<string, MemberPresenceSummary>;
+      }
+    > = {};
+
+    Object.entries(roomLocationsByRoomId).forEach(([roomId, membersMap]) => {
+      const mapLocations: Record<string, Location> = {};
+      const presence: Record<string, MemberPresenceSummary> = {};
+
+      Object.values(membersMap).forEach((rawDto) => {
+        const effectiveStatus = computeEffectiveMemberStatus(
+          rawDto,
+          stalenessTickNowMs
+        );
+        const effectiveDto: MemberLocationDto =
+          effectiveStatus === rawDto.status
+            ? rawDto
+            : {
+                ...rawDto,
+                status: effectiveStatus,
+                online:
+                  effectiveStatus === 'LIVE' ||
+                  effectiveStatus === 'BUFFERED' ||
+                  effectiveStatus === 'STALE',
+              };
+
+        presence[effectiveDto.userId] = {
+          presenceStatus: mapStatusToPresence(
+            effectiveDto.status,
+            effectiveDto.sharingEnabled
+          ),
+          locationStatus: effectiveDto.status,
+          isSharingLocation: effectiveDto.sharingEnabled,
+          lastSeenAt:
+            effectiveDto.deviceTimestamp ??
+            effectiveDto.serverReceivedAt ??
+            new Date().toISOString(),
+        };
+
+        const mapped = memberLocationDtoToMapLocation(effectiveDto);
+        if (mapped) {
+          mapLocations[effectiveDto.userId] = mapped;
+        }
+      });
+
+      derived[roomId] = { mapLocations, presence };
+    });
+
+    return derived;
+  }, [roomLocationsByRoomId, stalenessTickNowMs]);
+
+  const getRoomMemberLocations = useCallback(
+    (roomId: string): Record<string, MemberLocationDto> =>
+      roomLocationsByRoomId[roomId] ?? EMPTY_MEMBER_DTOS,
+    [roomLocationsByRoomId]
+  );
+
+  const getRoomMapLocations = useCallback(
+    (roomId: string): Record<string, Location> =>
+      roomDerivedByRoomId[roomId]?.mapLocations ?? EMPTY_MAP_LOCATIONS,
+    [roomDerivedByRoomId]
+  );
+
+  const getRoomMemberPresence = useCallback(
+    (roomId: string): Record<string, MemberPresenceSummary> =>
+      roomDerivedByRoomId[roomId]?.presence ?? EMPTY_PRESENCE_MAP,
+    [roomDerivedByRoomId]
+  );
+
   const { memberMapLocationsByUserId, memberPresenceByUserId } = useMemo(() => {
     const mapLocs: Record<string, Location> = {};
     const presence: Record<string, MemberPresenceSummary> = {};
@@ -671,7 +1280,9 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
               ...rawDto,
               status: effectiveStatus,
               online:
-                effectiveStatus === 'LIVE' || effectiveStatus === 'STALE',
+                effectiveStatus === 'LIVE' ||
+                effectiveStatus === 'BUFFERED' ||
+                effectiveStatus === 'STALE',
             };
 
       presence[effectiveDto.userId] = {
@@ -708,15 +1319,24 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
         wsConnectionState,
         syncError,
         lastSyncedAt,
+        pendingOfflineCount,
+        isFlushingOfflineQueue,
+        backgroundTrackingStatus,
         roomSnapshotsByRoomId,
+        roomLocationsByRoomId,
         memberLocationsByUserId,
         memberMapLocationsByUserId,
         memberPresenceByUserId,
+        getRoomMemberLocations,
+        getRoomMapLocations,
+        getRoomMemberPresence,
         startLocationSharing,
         stopLocationSharing,
         refreshSharingStatus,
         refreshRoomLocations,
         resyncAllSubscribedRooms,
+        flushOfflineQueueNow,
+        refreshBackgroundSyncStatus,
         clearSyncError,
       }}
     >

@@ -1,5 +1,5 @@
--- FindMyCrew Complete PostgreSQL Schema Reference (Phases 2-7)
--- Authoritative schema migrations live under src/main/resources/db/migration/ (Flyway).
+-- FindMyCrew Complete PostgreSQL Schema Reference (Phases 2-8)
+-- Authoritative schema migrations live under src/main/resources/db/migration/ (Flyway V1..V5).
 
 CREATE TABLE IF NOT EXISTS users (
     id              UUID PRIMARY KEY,
@@ -99,4 +99,58 @@ CREATE TABLE IF NOT EXISTS user_locations (
     speed           DOUBLE PRECISION,
     updated_at      TIMESTAMPTZ      NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_user_locations_user UNIQUE (user_id)
+);
+
+-- Phase 8: Refresh tokens, revoked JWTs, per-room sharing, smart notifications & push tokens
+-- See V5__phase8_security_notifications_performance.sql for authoritative Flyway DDL.
+CREATE TABLE IF NOT EXISTS refresh_tokens (
+    id              UUID PRIMARY KEY,
+    user_id         UUID         NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    token_hash      VARCHAR(128) NOT NULL UNIQUE,
+    family_id       UUID         NOT NULL,
+    expires_at      TIMESTAMPTZ  NOT NULL,
+    revoked         BOOLEAN      NOT NULL DEFAULT FALSE,
+    revoked_at      TIMESTAMPTZ,
+    replaced_by_id  UUID,
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS revoked_access_tokens (
+    jti             VARCHAR(64) PRIMARY KEY,
+    user_id         UUID         NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    expires_at      TIMESTAMPTZ  NOT NULL,
+    revoked_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS push_device_tokens (
+    id              UUID PRIMARY KEY,
+    user_id         UUID         NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    platform        VARCHAR(20)  NOT NULL,
+    push_token      VARCHAR(512) NOT NULL UNIQUE,
+    provider        VARCHAR(24)  NOT NULL DEFAULT 'FCM',
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS notification_preferences (
+    user_id                  UUID PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    notifications_enabled    BOOLEAN NOT NULL DEFAULT TRUE,
+    room_membership_alerts   BOOLEAN NOT NULL DEFAULT TRUE,
+    location_sharing_alerts  BOOLEAN NOT NULL DEFAULT TRUE,
+    offline_sync_alerts      BOOLEAN NOT NULL DEFAULT TRUE,
+    extended_offline_alerts  BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at               TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS user_notifications (
+    id              UUID PRIMARY KEY,
+    user_id         UUID         NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    room_id         UUID         REFERENCES rooms (id) ON DELETE CASCADE,
+    actor_user_id   UUID         REFERENCES users (id) ON DELETE SET NULL,
+    event_type      VARCHAR(48)  NOT NULL,
+    title           VARCHAR(160) NOT NULL,
+    message         VARCHAR(400) NOT NULL,
+    is_read         BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );

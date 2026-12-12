@@ -18,11 +18,12 @@ public record RoomDto(
     int memberCount,
     int activeMemberCount,
     Instant createdAt,
-    Instant updatedAt
+    Instant updatedAt,
+    boolean currentUserLocationShared
 ) {
 
     public static RoomDto from(Room room, RoomRole currentUserRole, int memberCount) {
-        return from(room, currentUserRole, memberCount, 0);
+        return from(room, currentUserRole, memberCount, 0, true);
     }
 
     public static RoomDto from(
@@ -30,6 +31,16 @@ public record RoomDto(
         RoomRole currentUserRole,
         int memberCount,
         int activeMemberCount
+    ) {
+        return from(room, currentUserRole, memberCount, activeMemberCount, true);
+    }
+
+    public static RoomDto from(
+        Room room,
+        RoomRole currentUserRole,
+        int memberCount,
+        int activeMemberCount,
+        boolean currentUserLocationShared
     ) {
         return new RoomDto(
             room.getId().toString(),
@@ -45,7 +56,8 @@ public record RoomDto(
             memberCount,
             activeMemberCount,
             room.getCreatedAt(),
-            room.getUpdatedAt()
+            room.getUpdatedAt(),
+            currentUserLocationShared
         );
     }
 }

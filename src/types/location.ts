@@ -69,6 +69,7 @@ export type LocationQuality = AccuracyClassification;
 
 export type MemberLocationStatus =
   | 'LIVE'
+  | 'BUFFERED'
   | 'STALE'
   | 'OFFLINE'
   | 'SHARING_DISABLED'
@@ -78,6 +79,7 @@ export type LocationBroadcastEventType =
   | 'LOCATION_UPDATED'
   | 'SHARING_STARTED'
   | 'SHARING_STOPPED'
+  | 'MEMBER_JOINED_ROOM'
   | 'MEMBER_OFFLINE'
   | 'MEMBER_LEFT_ROOM'
   | 'MEMBER_REMOVED'
@@ -111,6 +113,7 @@ export interface MemberLocationDto {
   deviceTimestamp: string | null;
   serverReceivedAt: string | null;
   updateSequence: number;
+  buffered?: boolean;
 }
 
 export interface SharingStatusDto {
@@ -160,4 +163,58 @@ export interface LocationShareStartRequestDto {
   heading?: number | null;
   deviceTimestamp?: number;
   updateSequence?: number;
+}
+
+export interface OfflineLocationPointRequestDto {
+  clientFixId: string;
+  latitude: number;
+  longitude: number;
+  accuracy?: number | null;
+  altitude?: number | null;
+  speed?: number | null;
+  heading?: number | null;
+  deviceTimestamp: number;
+  updateSequence?: number;
+}
+
+export interface LocationBatchSyncRequestDto {
+  points: OfflineLocationPointRequestDto[];
+}
+
+export interface LocationBatchSyncResponseDto {
+  receivedCount: number;
+  acceptedCount: number;
+  duplicateCount: number;
+  ignoredOlderCount: number;
+  rejectedCount: number;
+  syncedFixIds: string[];
+  rejectedFixIds: string[];
+  latestLocation: MemberLocationDto;
+}
+
+export interface OfflineQueuedFix extends OfflineLocationPointRequestDto {
+  createdAt: number;
+}
+
+export interface NativeBackgroundSyncStatus {
+  supported: boolean;
+  platform: 'android' | 'ios' | 'web';
+  mode: 'NATIVE_FOREGROUND_SERVICE' | 'IOS_TASK_MANAGER' | 'BROWSER_FOREGROUND_ONLY';
+  sharingEnabled: boolean;
+  serviceRunning: boolean;
+  taskManagerActive: boolean;
+  online: boolean;
+  pendingQueueCount: number;
+  lastFixAt: number | null;
+  lastSyncAt: number | null;
+  batteryOptimizationIgnored: boolean;
+  browserLimitationNotice: string | null;
+}
+
+export interface BatchSyncFlushResult {
+  syncedCount: number;
+  remainingCount: number;
+  online: boolean;
+  latestLocation?: MemberLocationDto | null;
+  error?: string | null;
 }

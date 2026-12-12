@@ -4,16 +4,36 @@ spring:
     driver-class-name: org.postgresql.Driver
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:20}
+      minimum-idle: ${DB_POOL_MIN_IDLE:5}
+      connection-timeout: 15000
+      idle-timeout: 300000
+      max-lifetime: 1200000
+      leak-detection-threshold: 10000
   jpa:
     hibernate:
       ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 25
+        order_inserts: true
+        order_updates: true
+
+server:
+  forward-headers-strategy: framework
 
 app:
   jwt:
     secret: ${JWT_SECRET}
-    expiration-ms: ${JWT_EXPIRATION_MS:86400000}
+    expiration-ms: ${JWT_EXPIRATION_MS:900000}
+    refresh-expiration-ms: ${JWT_REFRESH_EXPIRATION_MS:2592000000}
   demo:
     enabled: false
+  notifications:
+    push:
+      enabled: ${PUSH_NOTIFICATIONS_ENABLED:false}
   cors:
     frontend-tunnel-origin: ${FRONTEND_TUNNEL_ORIGIN:}
     allowed-origins: ${CORS_ALLOWED_ORIGINS:https://findmycrew.app}

@@ -19,6 +19,7 @@ export interface BackendRoomMemberDto {
   membershipStatus: 'ACTIVE' | 'LEFT' | 'REMOVED';
   markerColor: string;
   joinedAt: string;
+  locationShared?: boolean;
 }
 
 export interface BackendRoomInvitationDto {
@@ -55,6 +56,7 @@ export function mapRoomMemberDto(dto: BackendRoomMemberDto): RoomMember {
     joinedAt: dto.joinedAt,
     presenceStatus: 'SHARING_DISABLED',
     isSharingLocation: false,
+    locationShared: dto.locationShared ?? true,
     markerColor: dto.markerColor || '#789579',
     lastSeenAt: dto.joinedAt,
   };
@@ -120,5 +122,28 @@ export const roomApiService = {
       method: 'DELETE',
       authenticated: true,
     });
+  },
+
+  async regenerateInviteCode(roomId: string): Promise<Room> {
+    return apiRequest<Room>(`/rooms/${roomId}/invite-code/regenerate`, {
+      method: 'POST',
+      authenticated: true,
+      body: {},
+    });
+  },
+
+  async updateRoomLocationSharing(
+    roomId: string,
+    shared: boolean
+  ): Promise<RoomMember> {
+    const raw = await apiRequest<BackendRoomMemberDto>(
+      `/rooms/${roomId}/location-sharing`,
+      {
+        method: 'PATCH',
+        authenticated: true,
+        body: { shared },
+      }
+    );
+    return mapRoomMemberDto(raw);
   },
 };

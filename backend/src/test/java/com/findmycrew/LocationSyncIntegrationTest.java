@@ -560,4 +560,379 @@ class LocationSyncIntegrationTest {
         if (bobSession.isConnected()) bobSession.disconnect();
         if (carolSession.isConnected()) carolSession.disconnect();
     }
+
+    @Test
+    void sharedRoomMap_multiMemberSnapshot_joinNotification_andReconnectRecovery()
+        throws Exception {
+        AuthSession userA = registerUser("map_a");
+        AuthSession userB = registerUser("map_b");
+        AuthSession userC = registerUser("map_c");
+
+        JsonNode room = createRoom(userA.token(), "Shared Crew Map");
+        String roomId = room.get("id").asText();
+        String inviteCode = room.get("inviteCode").asText();
+        joinRoomByCode(userB.token(), inviteCode);
+        joinRoomByCode(userC.token(), inviteCode);
+
+        WebSocketStompClient clientA = createStompClient();
+        WebSocketStompClient clientB = createStompClient();
+        WebSocketStompClient clientC = createStompClient();
+
+        StompSession sessionA = connectStomp(clientA, userA.token(), new CompletableFuture<>());
+        StompSession sessionB = connectStomp(clientB, userB.token(), new CompletableFuture<>());
+        StompSession sessionC = connectStomp(clientC, userC.token(), new CompletableFuture<>());
+
+        BlockingQueue<LocationBroadcastEventDto> aEvents = new LinkedBlockingQueue<>();
+        BlockingQueue<LocationBroadcastEventDto> bEvents = new LinkedBlockingQueue<>();
+        BlockingQueue<LocationBroadcastEventDto> cEvents = new LinkedBlockingQueue<>();
+
+        sessionA.subscribe("/topic/rooms/" + roomId + "/locations", new StompFrameHandler() {
+            @Override
+            public Type getPayloadType(StompHeaders headers) {
+                return LocationBroadcastEventDto.class;
+            }
+
+            @Override
+            public void handleFrame(StompHeaders headers, Object payload) {
+                aEvents.offer((LocationBroadcastEventDto) payload);
+            }
+        });
+        sessionB.subscribe("/topic/rooms/" + roomId + "/locations", new StompFrameHandler() {
+            @Override
+            public Type getPayloadType(StompHeaders headers) {
+                return LocationBroadcastEventDto.class;
+            }
+
+            @Override
+            public void handleFrame(StompHeaders headers, Object payload) {
+                bEvents.offer((LocationBroadcastEventDto) payload);
+            }
+        });
+        sessionC.subscribe("/topic/rooms/" + roomId + "/locations", new StompFrameHandler() {
+            @Override
+            public Type getPayloadType(StompHeaders headers) {
+                return LocationBroadcastEventDto.class;
+            }
+
+            @Override
+            public void handleFrame(StompHeaders headers, Object payload) {
+                cEvents.offer((LocationBroadcastEventDto) payload);
+            }
+        });
+
+        Thread.sleep(250);
+
+        // All 3 users explicitly start sharing and publish distinct GPS fixes
+        for (AuthSession member : List.of(userA, userB, userC)) {
+            restTemplate.exchange(
+                "/api/locations/share/start",
+                HttpMethod.POST,
+                new HttpEntity<>(Map.of(), authHeaders(member.token())),
+                JsonNode.class
+            );
+        }
+
+        long ts = System.currentTimeMillis();
+        sessionA.send(
+            "/app/rooms/" + roomId + "/location/update",
+            new LocationUpdateRequest(37.7749, -122.4194, 7.0, 12.0, 0.5, 10.0, ts, 1L)
+        );
+        sessionB.send(
+            "/app/rooms/" + roomId + "/location/update",
+            new LocationUpdateRequest(37.7795, -122.4142, 9.5, 15.0, 1.4, 85.0, ts, 1L)
+        );
+        sessionC.send(
+            "/app/rooms/" + roomId + "/location/update",
+            new LocationUpdateRequest(37.7688, -122.4265, 11.0, 18.0, 0.0, 0.0, ts, 1L)
+        );
+
+        Thread.sleep(350);
+
+        // Snapshot returns ALL 3 members on the same shared room map with unique userIds & distinct coordinates
+        ResponseEntity<JsonNode> snapshot = restTemplate.exchange(
+            "/api/rooms/" + roomId + "/locations",
+            HttpMethod.GET,
+            new HttpEntity<>(authHeaders(userA.token())),
+            JsonNode.class
+        );
+        assertEquals(HttpStatus.OK, snapshot.getStatusCode());
+        assertEquals(3, snapshot.getBody().get("totalMembers").asInt());
+        assertEquals(3, snapshot.getBody().get("liveMemberCount").asInt());
+        assertEquals(3, snapshot.getBody().get("members").size());
+
+        // Clear queues before testing single-member movement, join notification, and reconnect recovery
+        aEvents.clear();
+        bEvents.clear();
+        cEvents.clear();
+
+        // User B moves -> A, B, and C receive User B's updated coordinates while A & C stay untouched in snapshot
+        sessionB.send(
+            "/app/rooms/" + roomId + "/location/update",
+            new LocationUpdateRequest(37.7841, -122.4088, 6.0, 16.0, 2.5, 90.0, ts + 4000L, 2L)
+        );
+
+        LocationBroadcastEventDto aSawB = aEvents.poll(5, TimeUnit.SECONDS);
+        LocationBroadcastEventDto cSawB = cEvents.poll(5, TimeUnit.SECONDS);
+        assertNotNull(aSawB);
+        assertNotNull(cSawB);
+        assertEquals("LOCATION_UPDATED", aSawB.eventType());
+        assertEquals(userB.userId(), aSawB.userId());
+        assertEquals(37.7841, aSawB.memberLocation().latitude(), 0.0001);
+        assertEquals(37.7841, cSawB.memberLocation().latitude(), 0.0001);
+
+        // Verify snapshot still holds all 3 members with User A & C preserved
+        ResponseEntity<JsonNode> afterMoveSnapshot = restTemplate.exchange(
+            "/api/rooms/" + roomId + "/locations",
+            HttpMethod.GET,
+            new HttpEntity<>(authHeaders(userC.token())),
+            JsonNode.class
+        );
+        assertEquals(3, afterMoveSnapshot.getBody().get("liveMemberCount").asInt());
+
+        // New member User D joins while room subscribers are watching -> MEMBER_JOINED_ROOM emitted immediately
+        aEvents.clear();
+        AuthSession userD = registerUser("map_d");
+        joinRoomByCode(userD.token(), inviteCode);
+
+        LocationBroadcastEventDto joinedEvt = aEvents.poll(5, TimeUnit.SECONDS);
+        assertNotNull(joinedEvt);
+        assertEquals("MEMBER_JOINED_ROOM", joinedEvt.eventType());
+        assertEquals(userD.userId(), joinedEvt.userId());
+        assertFalse(joinedEvt.memberLocation().sharingEnabled());
+
+        // User A drops WebSocket while stationary & sharing ON -> offline broadcast, then reconnect recovers LIVE
+        cEvents.clear();
+        sessionA.disconnect();
+        LocationBroadcastEventDto aOffline = cEvents.poll(5, TimeUnit.SECONDS);
+        assertNotNull(aOffline);
+        assertEquals("MEMBER_OFFLINE", aOffline.eventType());
+        assertEquals(userA.userId(), aOffline.userId());
+
+        StompSession sessionAReconnected = connectStomp(clientA, userA.token(), new CompletableFuture<>());
+        LocationBroadcastEventDto aRecovered = cEvents.poll(5, TimeUnit.SECONDS);
+        assertNotNull(aRecovered);
+        assertEquals("LOCATION_UPDATED", aRecovered.eventType());
+        assertEquals(userA.userId(), aRecovered.userId());
+        assertTrue(aRecovered.memberLocation().online());
+        assertEquals(MemberLocationStatus.LIVE, aRecovered.memberLocation().status());
+        assertEquals(37.7749, aRecovered.memberLocation().latitude(), 0.0001);
+
+        if (sessionAReconnected.isConnected()) sessionAReconnected.disconnect();
+        if (sessionB.isConnected()) sessionB.disconnect();
+        if (sessionC.isConnected()) sessionC.disconnect();
+    }
+
+    @Test
+    void offlineBatchSyncChronologicalDedupNeverOverwritesNewerAndBroadcastsBufferedStatus() throws Exception {
+        AuthSession userA = registerUser("batch_a");
+        AuthSession userB = registerUser("batch_b");
+
+        JsonNode room = createRoom(userA.token(), "Offline Sync Crew");
+        String roomId = room.get("id").asText();
+        String inviteCode = room.get("inviteCode").asText();
+        joinRoomByCode(userB.token(), inviteCode);
+
+        // 1. Batch sync is forbidden (403) while location sharing is OFF
+        long nowMs = System.currentTimeMillis();
+        Map<String, Object> blockedPayload = Map.of(
+            "points", List.of(
+                Map.of(
+                    "clientFixId", "fix-blocked-1",
+                    "latitude", 37.7749,
+                    "longitude", -122.4194,
+                    "accuracy", 9.0,
+                    "deviceTimestamp", nowMs - 60_000L,
+                    "updateSequence", 1L
+                )
+            )
+        );
+        ResponseEntity<JsonNode> blockedRes = restTemplate.exchange(
+            "/api/locations/sync-batch",
+            HttpMethod.POST,
+            new HttpEntity<>(blockedPayload, authHeaders(userA.token())),
+            JsonNode.class
+        );
+        assertEquals(HttpStatus.FORBIDDEN, blockedRes.getStatusCode());
+
+        // 2. Start sharing for User A & connect User B via WebSocket to verify live room broadcast
+        restTemplate.exchange(
+            "/api/locations/share/start",
+            HttpMethod.POST,
+            new HttpEntity<>(Map.of(), authHeaders(userA.token())),
+            JsonNode.class
+        );
+
+        WebSocketStompClient clientB = createStompClient();
+        StompSession sessionB = connectStomp(clientB, userB.token(), new CompletableFuture<>());
+        BlockingQueue<LocationBroadcastEventDto> bEvents = new LinkedBlockingQueue<>();
+        sessionB.subscribe("/topic/rooms/" + roomId + "/locations", new StompFrameHandler() {
+            @Override
+            public Type getPayloadType(StompHeaders headers) {
+                return LocationBroadcastEventDto.class;
+            }
+
+            @Override
+            public void handleFrame(StompHeaders headers, Object payload) {
+                bEvents.add((LocationBroadcastEventDto) payload);
+            }
+        });
+        Thread.sleep(250);
+        bEvents.clear();
+
+        // 3. Submit unsorted offline fixes + 1 stale (>24h old) fix in one batch
+        long olderOfflineTs = nowMs - 180_000L;
+        long newestOfflineTs = nowMs - 45_000L;
+        long expiredTs = nowMs - (25L * 3600L * 1000L);
+
+        Map<String, Object> batchPayload = Map.of(
+            "points", List.of(
+                Map.of(
+                    "clientFixId", "fix-newest",
+                    "latitude", 37.7810,
+                    "longitude", -122.4110,
+                    "accuracy", 6.5,
+                    "altitude", 14.0,
+                    "speed", 1.8,
+                    "heading", 72.0,
+                    "deviceTimestamp", newestOfflineTs,
+                    "updateSequence", 2L
+                ),
+                Map.of(
+                    "clientFixId", "fix-older",
+                    "latitude", 37.7720,
+                    "longitude", -122.4210,
+                    "accuracy", 8.0,
+                    "deviceTimestamp", olderOfflineTs,
+                    "updateSequence", 1L
+                ),
+                Map.of(
+                    "clientFixId", "fix-expired-25h",
+                    "latitude", 37.7700,
+                    "longitude", -122.4250,
+                    "accuracy", 10.0,
+                    "deviceTimestamp", expiredTs,
+                    "updateSequence", 0L
+                )
+            )
+        );
+
+        ResponseEntity<JsonNode> syncRes = restTemplate.exchange(
+            "/api/locations/sync-batch",
+            HttpMethod.POST,
+            new HttpEntity<>(batchPayload, authHeaders(userA.token())),
+            JsonNode.class
+        );
+        assertEquals(HttpStatus.OK, syncRes.getStatusCode());
+        JsonNode syncBody = syncRes.getBody();
+        assertNotNull(syncBody);
+        assertEquals(3, syncBody.get("receivedCount").asInt());
+        assertEquals(2, syncBody.get("acceptedCount").asInt());
+        assertEquals(0, syncBody.get("duplicateCount").asInt());
+        assertEquals(0, syncBody.get("ignoredOlderCount").asInt());
+        assertEquals(1, syncBody.get("rejectedCount").asInt());
+        assertEquals("fix-expired-25h", syncBody.get("rejectedFixIds").get(0).asText());
+
+        // Latest location reflects fix-newest with BUFFERED status & original GPS deviceTimestamp
+        JsonNode latestLoc = syncBody.get("latestLocation");
+        assertEquals("BUFFERED", latestLoc.get("status").asText());
+        assertTrue(latestLoc.get("buffered").asBoolean());
+        assertEquals(37.7810, latestLoc.get("latitude").asDouble(), 0.0001);
+        assertEquals(-122.4110, latestLoc.get("longitude").asDouble(), 0.0001);
+        assertEquals(Instant.ofEpochMilli(newestOfflineTs), Instant.parse(latestLoc.get("deviceTimestamp").asText()));
+
+        // User B receives WS LOCATION_UPDATED with BUFFERED status
+        LocationBroadcastEventDto bSawBuffered = bEvents.poll(5, TimeUnit.SECONDS);
+        assertNotNull(bSawBuffered);
+        assertEquals("LOCATION_UPDATED", bSawBuffered.eventType());
+        assertEquals(MemberLocationStatus.BUFFERED, bSawBuffered.memberLocation().status());
+        assertTrue(bSawBuffered.memberLocation().buffered());
+        assertEquals(37.7810, bSawBuffered.memberLocation().latitude(), 0.0001);
+
+        // Room snapshot shows 1 sharing member, 0 liveMemberCount (since status is BUFFERED)
+        ResponseEntity<JsonNode> snapshotRes = restTemplate.exchange(
+            "/api/rooms/" + roomId + "/locations",
+            HttpMethod.GET,
+            new HttpEntity<>(authHeaders(userB.token())),
+            JsonNode.class
+        );
+        assertEquals(HttpStatus.OK, snapshotRes.getStatusCode());
+        assertEquals(1, snapshotRes.getBody().get("sharingMemberCount").asInt());
+        assertEquals(0, snapshotRes.getBody().get("liveMemberCount").asInt());
+
+        // 4. Re-sending the exact same fix IDs is idempotent (duplicates=2, accepted=0)
+        ResponseEntity<JsonNode> dupRes = restTemplate.exchange(
+            "/api/locations/sync-batch",
+            HttpMethod.POST,
+            new HttpEntity<>(Map.of("points", List.of(
+                Map.of(
+                    "clientFixId", "fix-older",
+                    "latitude", 37.7720,
+                    "longitude", -122.4210,
+                    "accuracy", 8.0,
+                    "deviceTimestamp", olderOfflineTs,
+                    "updateSequence", 1L
+                ),
+                Map.of(
+                    "clientFixId", "fix-newest",
+                    "latitude", 37.7810,
+                    "longitude", -122.4110,
+                    "accuracy", 6.5,
+                    "deviceTimestamp", newestOfflineTs,
+                    "updateSequence", 2L
+                )
+            )), authHeaders(userA.token())),
+            JsonNode.class
+        );
+        assertEquals(HttpStatus.OK, dupRes.getStatusCode());
+        assertEquals(0, dupRes.getBody().get("acceptedCount").asInt());
+        assertEquals(2, dupRes.getBody().get("duplicateCount").asInt());
+
+        // 5. Real live update transitions user from BUFFERED -> LIVE (buffered=false)
+        long liveTs = System.currentTimeMillis();
+        ResponseEntity<JsonNode> liveUpdateRes = restTemplate.exchange(
+            "/api/locations/update",
+            HttpMethod.PUT,
+            new HttpEntity<>(
+                new LocationUpdateRequest(37.7900, -122.4000, 5.0, 20.0, 1.2, 45.0, liveTs, 3L),
+                authHeaders(userA.token())
+            ),
+            JsonNode.class
+        );
+        assertEquals(HttpStatus.OK, liveUpdateRes.getStatusCode());
+        assertEquals("LIVE", liveUpdateRes.getBody().get("status").asText());
+        assertFalse(liveUpdateRes.getBody().get("buffered").asBoolean());
+
+        // 6. Late delayed buffered fix older than liveTs must NEVER overwrite the newer LIVE fix
+        ResponseEntity<JsonNode> lateOlderRes = restTemplate.exchange(
+            "/api/locations/sync-batch",
+            HttpMethod.POST,
+            new HttpEntity<>(Map.of("points", List.of(
+                Map.of(
+                    "clientFixId", "fix-delayed-older",
+                    "latitude", 37.7000,
+                    "longitude", -122.5000,
+                    "accuracy", 9.0,
+                    "deviceTimestamp", liveTs - 90_000L,
+                    "updateSequence", 4L
+                )
+            )), authHeaders(userA.token())),
+            JsonNode.class
+        );
+        assertEquals(HttpStatus.OK, lateOlderRes.getStatusCode());
+        assertEquals(0, lateOlderRes.getBody().get("acceptedCount").asInt());
+        assertEquals(1, lateOlderRes.getBody().get("ignoredOlderCount").asInt());
+        assertEquals(37.7900, lateOlderRes.getBody().get("latestLocation").get("latitude").asDouble(), 0.0001);
+        assertEquals("LIVE", lateOlderRes.getBody().get("latestLocation").get("status").asText());
+        assertFalse(lateOlderRes.getBody().get("latestLocation").get("buffered").asBoolean());
+
+        // 7. Stop sharing clears coordinates and purges deduplication table
+        restTemplate.exchange(
+            "/api/locations/share/stop",
+            HttpMethod.POST,
+            new HttpEntity<>(Map.of(), authHeaders(userA.token())),
+            JsonNode.class
+        );
+
+        if (sessionB.isConnected()) sessionB.disconnect();
+    }
 }

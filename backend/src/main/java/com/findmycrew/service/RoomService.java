@@ -21,7 +21,9 @@ import com.findmycrew.repository.RoomRepository;
 import com.findmycrew.repository.UserRepository;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -47,19 +49,22 @@ public class RoomService {
     private final RoomInvitationRepository roomInvitationRepository;
     private final UserRepository userRepository;
     private final InviteCodeGenerator inviteCodeGenerator;
+    private final NotificationService notificationService;
 
     public RoomService(
         RoomRepository roomRepository,
         RoomMemberRepository roomMemberRepository,
         RoomInvitationRepository roomInvitationRepository,
         UserRepository userRepository,
-        InviteCodeGenerator inviteCodeGenerator
+        InviteCodeGenerator inviteCodeGenerator,
+        NotificationService notificationService
     ) {
         this.roomRepository = roomRepository;
         this.roomMemberRepository = roomMemberRepository;
         this.roomInvitationRepository = roomInvitationRepository;
         this.userRepository = userRepository;
         this.inviteCodeGenerator = inviteCodeGenerator;
+        this.notificationService = notificationService;
     }
 
     @Transactional
@@ -117,15 +122,30 @@ public class RoomService {
             userId,
             MembershipStatus.ACTIVE
         );
+        if (memberships.isEmpty()) {
+            return List.of();
+        }
+
+        List<UUID> roomIds = memberships.stream()
+            .map(m -> m.getRoom().getId())
+            .distinct()
+            .toList();
+        Map<UUID, Integer> countsByRoom = new HashMap<>();
+        for (Object[] row : roomMemberRepository.countActiveMembersByRoomIds(roomIds, MembershipStatus.ACTIVE)) {
+            countsByRoom.put((UUID) row[0], ((Number) row[1]).intValue());
+        }
 
         return memberships.stream()
             .map(membership -> {
                 Room room = membership.getRoom();
-                int count = (int) roomMemberRepository.countByRoomIdAndMembershipStatus(
-                    room.getId(),
-                    MembershipStatus.ACTIVE
+                int count = countsByRoom.getOrDefault(room.getId(), 1);
+                return RoomDto.from(
+                    room,
+                    membership.getRole(),
+                    count,
+                    0,
+                    membership.isLocationShared()
                 );
-                return RoomDto.from(room, membership.getRole(), count);
             })
             .toList();
     }
@@ -149,8 +169,61 @@ public class RoomService {
             .map(RoomInvitationDto::from)
             .toList();
 
-        RoomDto roomDto = RoomDto.from(room, requesterMembership.getRole(), memberDtos.size());
+        RoomDto roomDto = RoomDto.from(
+            room,
+            requesterMembership.getRole(),
+            memberDtos.size(),
+            0,
+            requesterMembership.isLocationShared()
+        );
         return new RoomDetailsDto(roomDto, memberDtos, invitationDtos);
+    }
+
+    @Transactional
+    public RoomDto regenerateRoomInviteCode(UUID roomId, UUID requesterId) {
+        Room room = requireActiveRoom(roomId);
+        RoomMember adminMember = requireAdminMembership(roomId, requesterId);
+
+        String previousCode = room.getInviteCode();
+        List<RoomInvitation> existingInvites = roomInvitationRepository.findAllByRoomIdWithUsers(roomId);
+        for (RoomInvitation inv : existingInvites) {
+            if (inv.getStatus() == InvitationStatus.ACTIVE
+                && inv.getInvitationCode().equalsIgnoreCase(previousCode)) {
+                inv.setStatus(InvitationStatus.REVOKED);
+                roomInvitationRepository.save(inv);
+            }
+        }
+
+        String nextCode = inviteCodeGenerator.generateUniqueCode();
+        room.setInviteCode(nextCode);
+        Room savedRoom = roomRepository.save(room);
+
+        RoomInvitation refreshedPrimary = new RoomInvitation();
+        refreshedPrimary.setRoom(savedRoom);
+        refreshedPrimary.setInvitedBy(adminMember.getUser());
+        refreshedPrimary.setInvitationCode(nextCode);
+        refreshedPrimary.setStatus(InvitationStatus.ACTIVE);
+        refreshedPrimary.setExpiresAt(Instant.now().plus(7, ChronoUnit.DAYS));
+        refreshedPrimary.setMaxUses(null);
+        refreshedPrimary.setUsageCount(0);
+        roomInvitationRepository.save(refreshedPrimary);
+
+        int count = (int) roomMemberRepository.countByRoomIdAndMembershipStatus(
+            roomId,
+            MembershipStatus.ACTIVE
+        );
+        log.info("Regenerated primary invite code roomId={} byAdminId={}", roomId, requesterId);
+        return RoomDto.from(savedRoom, adminMember.getRole(), count, 0, adminMember.isLocationShared());
+    }
+
+    @Transactional
+    public RoomMemberDto updateRoomLocationSharing(UUID roomId, UUID userId, boolean shared) {
+        requireActiveRoom(roomId);
+        RoomMember membership = requireActiveMembership(roomId, userId);
+        membership.setLocationShared(shared);
+        RoomMember saved = roomMemberRepository.save(membership);
+        log.info("Updated room sharing preference roomId={} userId={} shared={}", roomId, userId, shared);
+        return RoomMemberDto.from(saved);
     }
 
     @Transactional
@@ -190,7 +263,11 @@ public class RoomService {
             }
         }
 
+        List<RoomMember> remaining = activeMembers.stream()
+            .filter(m -> !m.getUser().getId().equals(requesterId))
+            .toList();
         roomMemberRepository.delete(membership);
+        notificationService.notifyMemberLeftRoom(room, membership.getUser(), remaining);
         log.info("User id={} left room id={}", requesterId, roomId);
     }
 

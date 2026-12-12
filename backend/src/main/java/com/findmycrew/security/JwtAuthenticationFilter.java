@@ -24,13 +24,16 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
     private final CustomUserDetailsService userDetailsService;
+    private final TokenSessionService tokenSessionService;
 
     public JwtAuthenticationFilter(
         JwtService jwtService,
-        CustomUserDetailsService userDetailsService
+        CustomUserDetailsService userDetailsService,
+        TokenSessionService tokenSessionService
     ) {
         this.jwtService = jwtService;
         this.userDetailsService = userDetailsService;
+        this.tokenSessionService = tokenSessionService;
     }
 
     @Override
@@ -55,6 +58,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             && SecurityContextHolder.getContext().getAuthentication() == null) {
             try {
                 Claims claims = jwtService.parseClaims(token);
+                String jti = jwtService.extractJti(claims);
+                if (jti != null && tokenSessionService.isAccessTokenRevoked(jti)) {
+                    request.setAttribute(AUTH_ERROR_CODE_ATTR, "TOKEN_REVOKED");
+                    SecurityContextHolder.clearContext();
+                    filterChain.doFilter(request, response);
+                    return;
+                }
                 UUID userId = UUID.fromString(claims.getSubject());
                 UserPrincipal principal = userDetailsService.loadUserById(userId);
                 UsernamePasswordAuthenticationToken authToken =

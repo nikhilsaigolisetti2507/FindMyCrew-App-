@@ -23,6 +23,12 @@ export type {
 export const LOCATION_PERMISSION_RATIONALE =
   'FindMyCrew needs access to your location so you can see your position on the map and share your location with your selected crew when you choose to enable sharing.';
 
+export const BACKGROUND_PERMISSION_RATIONALE =
+  'Allow background ("Always") location access so FindMyCrew can continue collecting your consented live GPS position when minimized or locked, and display a persistent status notification while active.';
+
+export const BROWSER_BACKGROUND_LIMITATION_NOTICE =
+  'Browser tabs cannot guarantee background or closed-tab GPS tracking. Install the native Android/iOS FindMyCrew build for continuous background & offline tracking.';
+
 /**
  * GPS Horizontal Accuracy Classification Thresholds (meters):
  * - HIGH: <= 20 m (typical outdoor GNSS / satellite lock)

@@ -1,5 +1,7 @@
 import {
   Location,
+  LocationBatchSyncRequestDto,
+  LocationBatchSyncResponseDto,
   LocationShareStartRequestDto,
   LocationUpdateRequestDto,
   MemberLocationDto,
@@ -39,6 +41,8 @@ export function memberLocationDtoToMapLocation(
   const statusLabel =
     dto.status === 'LIVE'
       ? 'Live GPS'
+      : dto.status === 'BUFFERED'
+      ? 'Buffered (Offline Synced)'
       : dto.status === 'STALE'
       ? 'Stale GPS'
       : dto.status === 'OFFLINE'
@@ -60,6 +64,7 @@ export function memberLocationDtoToMapLocation(
     locationStatus: dto.status,
     quality: dto.quality,
     isStale: dto.status === 'STALE' || dto.status === 'OFFLINE',
+    buffered: Boolean(dto.buffered || dto.status === 'BUFFERED'),
     online: dto.online,
     updateSequence: dto.updateSequence,
   };
@@ -96,6 +101,16 @@ export const locationApiService = {
   ): Promise<MemberLocationDto> {
     return apiRequest<MemberLocationDto>('/locations/update', {
       method: 'PUT',
+      authenticated: true,
+      body: payload,
+    });
+  },
+
+  async syncOfflineBatch(
+    payload: LocationBatchSyncRequestDto
+  ): Promise<LocationBatchSyncResponseDto> {
+    return apiRequest<LocationBatchSyncResponseDto>('/locations/sync-batch', {
+      method: 'POST',
       authenticated: true,
       body: payload,
     });

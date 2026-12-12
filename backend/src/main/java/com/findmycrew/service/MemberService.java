@@ -25,15 +25,18 @@ public class MemberService {
     private final RoomMemberRepository roomMemberRepository;
     private final RoomRepository roomRepository;
     private final RoomService roomService;
+    private final NotificationService notificationService;
 
     public MemberService(
         RoomMemberRepository roomMemberRepository,
         RoomRepository roomRepository,
-        RoomService roomService
+        RoomService roomService,
+        NotificationService notificationService
     ) {
         this.roomMemberRepository = roomMemberRepository;
         this.roomRepository = roomRepository;
         this.roomService = roomService;
+        this.notificationService = notificationService;
     }
 
     @Transactional(readOnly = true)
@@ -50,7 +53,7 @@ public class MemberService {
     @Transactional
     public void removeMember(UUID roomId, UUID targetUserId, UUID requesterId) {
         Room room = roomService.requireActiveRoom(roomId);
-        roomService.requireAdminMembership(roomId, requesterId);
+        RoomMember adminRequester = roomService.requireAdminMembership(roomId, requesterId);
 
         RoomMember target = roomMemberRepository
             .findByRoomIdAndUserIdAndMembershipStatus(roomId, targetUserId, MembershipStatus.ACTIVE)
@@ -84,6 +87,7 @@ public class MemberService {
         }
 
         roomMemberRepository.delete(target);
+        notificationService.notifyMemberRemoved(room, target.getUser(), adminRequester.getUser());
         log.info("Removed member userId={} from roomId={} by adminId={}", targetUserId, roomId, requesterId);
     }
 

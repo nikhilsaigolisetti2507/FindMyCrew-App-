@@ -66,6 +66,9 @@ public class UserLatestLocation {
     @Column(name = "sharing_enabled", nullable = false)
     private boolean sharingEnabled = false;
 
+    @Column(name = "is_buffered", nullable = false)
+    private boolean buffered = false;
+
     @PrePersist
     protected void onCreate() {
         if (this.serverReceivedAt == null) {
@@ -82,6 +85,7 @@ public class UserLatestLocation {
         this.heading = null;
         this.deviceTimestamp = null;
         this.sharingEnabled = false;
+        this.buffered = false;
         this.serverReceivedAt = serverNow;
         this.updateSequence += 1;
     }
@@ -180,5 +184,13 @@ public class UserLatestLocation {
 
     public void setSharingEnabled(boolean sharingEnabled) {
         this.sharingEnabled = sharingEnabled;
+    }
+
+    public boolean isBuffered() {
+        return buffered;
+    }
+
+    public void setBuffered(boolean buffered) {
+        this.buffered = buffered;
     }
 }

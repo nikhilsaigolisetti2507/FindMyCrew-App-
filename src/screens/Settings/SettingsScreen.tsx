@@ -311,6 +311,14 @@ export const SettingsScreen: React.FC = () => {
 
         <View style={styles.divider} />
 
+        {React.createElement(
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          require('../../components/settings/BackgroundOfflineStatusRows')
+            .BackgroundOfflineStatusRows
+        )}
+
+        <View style={styles.divider} />
+
         <View style={styles.toggleRow}>
           <View style={[styles.iconWrap, { backgroundColor: colors.accentSoft }]}>
             <Ionicons
@@ -322,16 +330,22 @@ export const SettingsScreen: React.FC = () => {
           <View style={styles.rowText}>
             <Text style={styles.rowTitle}>Notifications</Text>
             <Text style={styles.rowDesc}>
-              Room invites and crew activity alerts (UI preference).
+              Smart alerts for crew rooms, sharing activity, and offline recovery.
             </Text>
           </View>
           <Switch
             value={settings.notificationsEnabled}
             onValueChange={(val) => {
               updateSettings({ notificationsEnabled: val });
+              const { notificationApiService } = require('../../services');
+              notificationApiService
+                ?.updatePreferences?.({ notificationsEnabled: val })
+                ?.catch(() => undefined);
               showToast(
                 val ? 'Notifications Enabled' : 'Notifications Muted',
-                'Preference updated locally.',
+                val
+                  ? 'Smart room and sharing notifications are enabled.'
+                  : 'All crew notifications are muted.',
                 'info'
               );
             }}
@@ -340,6 +354,11 @@ export const SettingsScreen: React.FC = () => {
             accessibilityLabel="Toggle notifications"
           />
         </View>
+
+        {React.createElement(
+          require('../../components/settings/NotificationPreferenceRows')
+            .NotificationPreferenceRows
+        )}
 
         <View style={styles.divider} />
 
@@ -431,7 +450,7 @@ export const SettingsScreen: React.FC = () => {
               • Only authenticated members inside your active rooms can receive your shared location stream.
             </Text>
             <Text style={styles.bullet}>
-              • Foreground-only GPS listeners stop immediately when leaving the map or backgrounding the app.
+              • Background tracking operates only while sharing is explicitly ON, shows an active notification on Android, and buffers offline fixes up to 24 hours until internet returns.
             </Text>
           </View>
         ) : null}

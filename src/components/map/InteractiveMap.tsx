@@ -1,14 +1,23 @@
 import React, {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
   useState,
 } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { LIGHT_MAP_STYLE, colors } from '../../theme';
-import { InteractiveMapHandle, InteractiveMapProps } from './InteractiveMap.types';
+import { LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import type * as LeafletNs from 'leaflet';
+import { LIGHT_MAP_STYLE, colors, radius, shadows, spacing } from '../../theme';
+import { Location } from '../../types';
+import {
+  InteractiveMapHandle,
+  InteractiveMapProps,
+  MapMarkerItem,
+} from './InteractiveMap.types';
 import { InteractiveMapCanvas } from './InteractiveMapCanvas';
+import { clusterMapMarkers } from './markerClustering';
 
 type GoogleMapsSdkStatus = 'NO_KEY' | 'LOADING' | 'READY' | 'ERROR';
 
@@ -22,9 +31,13 @@ interface GoogleMapsNamespace {
       panTo: (pos: { lat: number; lng: number }) => void;
       setZoom: (z: number) => void;
       getZoom: () => number | undefined;
-      fitBounds: (bounds: unknown, padding?: number) => void;
+      fitBounds: (
+        bounds: unknown,
+        padding?: number | { top?: number; right?: number; bottom?: number; left?: number }
+      ) => void;
       setMapTypeId: (mapTypeId: 'satellite' | 'roadmap') => void;
       setOptions: (opts: Record<string, unknown>) => void;
+      addListener?: (event: string, handler: () => void) => { remove?: () => void };
     };
     LatLng: new (lat: number, lng: number) => unknown;
     LatLngBounds: new () => {
@@ -46,6 +59,9 @@ interface GoogleMapsNamespace {
   };
 }
 
+const MIN_MAP_ZOOM = 2;
+const MAX_MAP_ZOOM = 20;
+
 let googleMapsLoaderPromise: Promise<GoogleMapsNamespace> | null = null;
 
 function getGoogleMapsWebApiKey(): string {
@@ -54,6 +70,120 @@ function getGoogleMapsWebApiKey(): string {
     process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY?.trim() ||
     ''
   );
+}
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderClusterMarkerHtml(count: number): string {
+  return `
+    <div style="display:flex;flex-direction:column;align-items:center;font-family:system-ui,-apple-system,sans-serif;pointer-events:auto;">
+      <div style="padding:5px;border-radius:999px;border:1.5px solid ${colors.accentPrimary};background:rgba(120,149,121,0.24);">
+        <div style="width:42px;height:42px;border-radius:999px;background:${colors.accentSecondary};border:2.5px solid ${colors.white};display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:13px;box-shadow:0 4px 12px rgba(41,43,40,0.22);">
+          ${count}
+        </div>
+      </div>
+      <div style="margin-top:4px;background:${colors.backgroundSecondary};border:1px solid ${colors.borderSubtle};border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;color:${colors.textPrimary};white-space:nowrap;">
+        ${count} crew
+      </div>
+    </div>
+  `;
+}
+
+function renderMemberMarkerHtml(item: MapMarkerItem, isSelected: boolean): string {
+  const circleBg = item.isCurrentUser
+    ? colors.accentSecondary
+    : item.member.markerColor;
+  const borderCol = isSelected ? colors.textPrimary : colors.white;
+  const dotCol = item.isCurrentUser
+    ? colors.success
+    : item.member.locationStatus === 'LIVE'
+    ? colors.success
+    : item.member.locationStatus === 'STALE'
+    ? colors.warning
+    : item.member.locationStatus === 'OFFLINE'
+    ? colors.textMuted
+    : item.member.isSharingLocation
+    ? colors.success
+    : colors.warning;
+  const rawLabel = item.isCurrentUser
+    ? 'You (GPS)'
+    : item.member.user.fullName.split(' ')[0];
+  const safeLabel = escapeHtml(rawLabel);
+  const safeInitials = escapeHtml(item.member.user.avatarInitials);
+  const rawPhoto = item.member.user.profileImageUrl;
+  const safePhoto =
+    rawPhoto && /^(https?:\/\/|data:image\/)/i.test(rawPhoto)
+      ? rawPhoto
+      : null;
+  const avatarInner = safePhoto
+    ? `<img src="${escapeHtml(safePhoto)}" style="width:100%;height:100%;border-radius:999px;object-fit:cover;" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline';" /><span style="display:none">${safeInitials}</span>`
+    : `<span>${safeInitials}</span>`;
+
+  return `
+    <div style="display:flex;flex-direction:column;align-items:center;font-family:system-ui,-apple-system,sans-serif;pointer-events:auto;">
+      <div style="padding:5px;border-radius:999px;border:1.5px solid ${isSelected ? colors.accentSecondary : colors.accentPrimary};background:rgba(120,149,121,0.22);">
+        <div style="position:relative;width:42px;height:42px;border-radius:999px;background:${circleBg};border:2.5px solid ${borderCol};display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:13px;box-shadow:0 4px 12px rgba(41,43,40,0.18);">
+          ${avatarInner}
+          <span style="position:absolute;top:-2px;right:-2px;width:11px;height:11px;border-radius:999px;background:${dotCol};border:2px solid #fff;"></span>
+        </div>
+      </div>
+      <div style="width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-top:7px solid ${isSelected ? colors.textPrimary : circleBg};margin-top:-2px;"></div>
+      <div style="margin-top:3px;background:${isSelected ? colors.accentSoft : colors.backgroundSecondary};border:1px solid ${item.isCurrentUser || isSelected ? colors.accentPrimary : colors.borderSubtle};border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;color:${isSelected ? colors.onPrimarySoft : colors.textPrimary};white-space:nowrap;box-shadow:0 2px 6px rgba(41,43,40,0.08);">
+        ${safeLabel}
+      </div>
+    </div>
+  `;
+}
+
+const LEAFLET_CORE_CSS = `
+.leaflet-pane,.leaflet-tile,.leaflet-marker-icon,.leaflet-marker-shadow,.leaflet-tile-container,.leaflet-pane>svg,.leaflet-pane>canvas,.leaflet-zoom-box,.leaflet-image-layer,.leaflet-layer{position:absolute;left:0;top:0}
+.leaflet-container{overflow:hidden;-webkit-tap-highlight-color:transparent;background:#1E2421;outline-offset:1px;font-family:system-ui,-apple-system,sans-serif}
+.leaflet-tile,.leaflet-marker-icon,.leaflet-marker-shadow{-webkit-user-select:none;-moz-user-select:none;user-select:none;-webkit-user-drag:none}
+.leaflet-marker-icon,.leaflet-marker-shadow{display:block}
+.leaflet-container .leaflet-overlay-pane svg{max-width:none!important;max-height:none!important}
+.leaflet-container .leaflet-marker-pane img,.leaflet-container .leaflet-tile-pane img,.leaflet-container .leaflet-tile{max-width:none!important;max-height:none!important;width:auto;padding:0}
+.leaflet-container.leaflet-touch-zoom{-ms-touch-action:pan-x pan-y;touch-action:pan-x pan-y}
+.leaflet-container.leaflet-touch-drag{-ms-touch-action:pinch-zoom;touch-action:none;touch-action:pinch-zoom}
+.leaflet-container.leaflet-touch-drag.leaflet-touch-zoom{-ms-touch-action:none;touch-action:none}
+.leaflet-tile{filter:inherit;visibility:hidden}
+.leaflet-tile-loaded{visibility:inherit}
+.leaflet-pane{z-index:400}
+.leaflet-tile-pane{z-index:200}
+.leaflet-overlay-pane{z-index:400}
+.leaflet-marker-pane{z-index:600}
+.leaflet-zoom-animated{-webkit-transform-origin:0 0;-ms-transform-origin:0 0;transform-origin:0 0}
+.leaflet-zoom-anim .leaflet-zoom-animated{-webkit-transition:-webkit-transform 0.22s cubic-bezier(0,0,0.25,1);transition:transform 0.22s cubic-bezier(0,0,0.25,1)}
+.leaflet-zoom-anim .leaflet-tile,.leaflet-pan-anim .leaflet-tile{transition:none}
+.leaflet-zoom-anim .leaflet-zoom-hide{visibility:hidden}
+.leaflet-interactive{cursor:pointer}
+.leaflet-grab{cursor:grab}
+.leaflet-dragging .leaflet-grab,.leaflet-dragging .leaflet-grab .leaflet-interactive{cursor:grabbing}
+.leaflet-marker-icon,.leaflet-tile-container,.leaflet-pane>svg path{pointer-events:none}
+.leaflet-marker-icon.leaflet-interactive,.leaflet-pane>svg path.leaflet-interactive{pointer-events:auto}
+.findmycrew-leaflet-pin{background:transparent!important;border:none!important}
+`;
+
+function ensureLeafletCss(): void {
+  const doc = (globalThis as unknown as {
+    document?: {
+      head?: { appendChild: (el: unknown) => void };
+      getElementById?: (id: string) => unknown;
+      createElement: (tag: string) => { id: string; textContent: string };
+    };
+  }).document;
+  if (!doc || !doc.head) return;
+  if (doc.getElementById?.('findmycrew-leaflet-css')) return;
+  const styleEl = doc.createElement('style');
+  styleEl.id = 'findmycrew-leaflet-css';
+  styleEl.textContent = LEAFLET_CORE_CSS;
+  doc.head.appendChild(styleEl);
 }
 
 function loadGoogleMapsSdk(apiKey: string): Promise<GoogleMapsNamespace> {
@@ -115,16 +245,19 @@ function loadGoogleMapsSdk(apiKey: string): Promise<GoogleMapsNamespace> {
 }
 
 /**
- * Web Google Maps component supporting Satellite View (default, t=k / 'satellite')
- * and Normal Street View (t=m / 'roadmap').
+ * Web Map component supporting Google Maps JS SDK when configured (`GOOGLE_MAPS_JS_WEB`),
+ * and HiDPI Google Maps tile layers on Leaflet (`LEAFLET_WEB`) when no Web API key is set.
+ * All markers stay strictly geographically anchored without grey Esri placeholder tiles.
  */
 export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapProps>(
   (
     {
+      roomId,
       markers,
       currentUserLocation,
       selectedUserId,
       mapType = 'satellite',
+      bottomPadding = 96,
       onSelectMember,
       isFallbackForced = false,
       onMapModeNote,
@@ -133,55 +266,89 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
   ) => {
     const apiKey = getGoogleMapsWebApiKey();
     const fallbackRef = useRef<InteractiveMapHandle>(null);
+
+    // Google Maps JS SDK refs
     const mapHostRef = useRef<unknown>(null);
     const googleRef = useRef<GoogleMapsNamespace | null>(null);
     const mapInstanceRef = useRef<InstanceType<GoogleMapsNamespace['maps']['Map']> | null>(null);
     const circleRef = useRef<InstanceType<GoogleMapsNamespace['maps']['Circle']> | null>(null);
     const overlaysRef = useRef<Array<{ setMap: (m: unknown) => void }>>([]);
-    const hasCenteredRealGpsRef = useRef(false);
+
+    // Leaflet geographical map refs
+    const leafletHostRef = useRef<unknown>(null);
+    const leafletLibRef = useRef<typeof LeafletNs | null>(null);
+    const leafletMapRef = useRef<LeafletNs.Map | null>(null);
+    const leafletLayersRef = useRef<{
+      satellite: LeafletNs.TileLayer;
+      street: LeafletNs.TileLayer;
+    } | null>(null);
+    const leafletMarkersRef = useRef<
+      Map<string, { marker: LeafletNs.Marker; signature: string }>
+    >(new Map());
+    const leafletCircleRef = useRef<LeafletNs.Circle | null>(null);
+    const tileFailureStreakRef = useRef(0);
+
+    const autoFitStateRef = useRef<string | null>(null);
+    const bottomPaddingRef = useRef(bottomPadding);
+    bottomPaddingRef.current = bottomPadding;
+    const onSelectMemberRef = useRef(onSelectMember);
+    onSelectMemberRef.current = onSelectMember;
+    const markersRef = useRef(markers);
+    markersRef.current = markers;
+    const currentUserLocationRef = useRef(currentUserLocation);
+    currentUserLocationRef.current = currentUserLocation;
 
     const [sdkStatus, setSdkStatus] = useState<GoogleMapsSdkStatus>(
       apiKey ? 'LOADING' : 'NO_KEY'
     );
-    const [embedState, setEmbedState] = useState<{
-      lat: number | null;
-      lng: number | null;
-      zoom: number;
-    }>({
-      lat: currentUserLocation?.latitude ?? null,
-      lng: currentUserLocation?.longitude ?? null,
-      zoom: currentUserLocation ? 17 : 2,
-    });
+    const [mapZoomLevel, setMapZoomLevel] = useState<number>(15);
+    const [leafletReadyTick, setLeafletReadyTick] = useState(0);
+    const [tileNetworkWarning, setTileNetworkWarning] = useState(false);
 
+    const useLeafletMode =
+      !isFallbackForced && (sdkStatus === 'NO_KEY' || sdkStatus === 'ERROR');
+
+    // Initialize Google Maps JS SDK if API key is provided
     useEffect(() => {
       if (isFallbackForced) return;
       if (!apiKey) {
         setSdkStatus('NO_KEY');
-        onMapModeNote?.('GOOGLE_MAPS_EMBED_WEB');
         return;
       }
 
       let cancelled = false;
+      let zoomListener: { remove?: () => void } | null = null;
       setSdkStatus('LOADING');
       loadGoogleMapsSdk(apiKey)
         .then((googleNs) => {
           if (cancelled || !mapHostRef.current) return;
           googleRef.current = googleNs;
 
-          const initialLat = currentUserLocation?.latitude ?? 20;
-          const initialLng = currentUserLocation?.longitude ?? 0;
-          const initialZoom = currentUserLocation ? 17 : 2;
+          const initialLoc = currentUserLocationRef.current;
+          const initialLat = initialLoc?.latitude ?? 20;
+          const initialLng = initialLoc?.longitude ?? 0;
+          const initialZoom = initialLoc ? 17 : MIN_MAP_ZOOM;
 
           if (!mapInstanceRef.current) {
-            mapInstanceRef.current = new googleNs.maps.Map(mapHostRef.current, {
+            const map = new googleNs.maps.Map(mapHostRef.current, {
               center: { lat: initialLat, lng: initialLng },
               zoom: initialZoom,
+              minZoom: MIN_MAP_ZOOM,
+              maxZoom: MAX_MAP_ZOOM,
               mapTypeId: mapType === 'satellite' ? 'satellite' : 'roadmap',
               styles: mapType === 'standard' ? LIGHT_MAP_STYLE : undefined,
               disableDefaultUI: true,
               gestureHandling: 'greedy',
               clickableIcons: false,
             });
+            mapInstanceRef.current = map;
+            zoomListener =
+              map.addListener?.('zoom_changed', () => {
+                const z = map.getZoom();
+                if (typeof z === 'number') {
+                  setMapZoomLevel(z);
+                }
+              }) ?? null;
           }
 
           setSdkStatus('READY');
@@ -190,15 +357,15 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         .catch(() => {
           if (cancelled) return;
           setSdkStatus('ERROR');
-          onMapModeNote?.('GOOGLE_MAPS_EMBED_WEB');
         });
 
       return () => {
         cancelled = true;
+        zoomListener?.remove?.();
       };
     }, [apiKey, isFallbackForced]);
 
-    // Sync Satellite / Normal View transitions smoothly on mounted Google Maps JS instance.
+    // Sync Google Maps JS SDK map type transitions cleanly without rebuilding the map
     useEffect(() => {
       if (sdkStatus !== 'READY' || !mapInstanceRef.current) return;
       mapInstanceRef.current.setMapTypeId(
@@ -209,40 +376,411 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
       });
     }, [mapType, sdkStatus]);
 
-    // Auto-center only on first valid non-stale GPS lock.
+    // Initialize interactive Leaflet map with HiDPI Google Satellite & Normal tiles
     useEffect(() => {
+      if (!useLeafletMode || !leafletHostRef.current) {
+        return;
+      }
+
+      ensureLeafletCss();
+      const L = require('leaflet') as typeof LeafletNs;
+      leafletLibRef.current = L;
+
+      const curMarkers = markersRef.current;
+      const curLoc = currentUserLocationRef.current;
+      const initialCenter: [number, number] =
+        curMarkers.length > 0
+          ? [curMarkers[0].location.latitude, curMarkers[0].location.longitude]
+          : curLoc
+          ? [curLoc.latitude, curLoc.longitude]
+          : [20, 0];
+      const initialZoom =
+        curMarkers.length > 0 || curLoc ? 16 : MIN_MAP_ZOOM;
+
+      const map = L.map(leafletHostRef.current as HTMLElement, {
+        center: initialCenter,
+        zoom: initialZoom,
+        minZoom: MIN_MAP_ZOOM,
+        maxZoom: MAX_MAP_ZOOM,
+        zoomSnap: 1,
+        zoomDelta: 1,
+        zoomControl: false,
+        attributionControl: false,
+        worldCopyJump: true,
+      });
+
+      const tileOpts: LeafletNs.TileLayerOptions = {
+        subdomains: ['mt0', 'mt1', 'mt2', 'mt3'],
+        minZoom: MIN_MAP_ZOOM,
+        maxNativeZoom: MAX_MAP_ZOOM,
+        maxZoom: MAX_MAP_ZOOM,
+        keepBuffer: 4,
+        updateWhenIdle: false,
+      };
+
+      // Google Hybrid Satellite (aerial imagery + clean road/campus labels, scale=2 HiDPI)
+      const satellite = L.tileLayer(
+        'https://{s}.google.com/vt/lyrs=y&hl=en&scale=2&x={x}&y={y}&z={z}',
+        tileOpts
+      );
+      // Google Normal Road Map (scale=2 HiDPI)
+      const street = L.tileLayer(
+        'https://{s}.google.com/vt/lyrs=m&hl=en&scale=2&x={x}&y={y}&z={z}',
+        tileOpts
+      );
+
+      const handleTileLoad = () => {
+        tileFailureStreakRef.current = 0;
+        setTileNetworkWarning(false);
+      };
+      const handleTileError = () => {
+        tileFailureStreakRef.current += 1;
+        if (tileFailureStreakRef.current >= 4) {
+          setTileNetworkWarning(true);
+        }
+      };
+
+      satellite.on('tileload', handleTileLoad);
+      satellite.on('tileerror', handleTileError);
+      street.on('tileload', handleTileLoad);
+      street.on('tileerror', handleTileError);
+
+      if (mapType === 'satellite') {
+        satellite.addTo(map);
+      } else {
+        street.addTo(map);
+      }
+
+      leafletLayersRef.current = { satellite, street };
+      leafletMapRef.current = map;
+      tileFailureStreakRef.current = 0;
+      setTileNetworkWarning(false);
+
+      map.on('zoomend', () => {
+        setMapZoomLevel(map.getZoom());
+      });
+
+      const handleOnline = () => {
+        tileFailureStreakRef.current = 0;
+        setTileNetworkWarning(false);
+        satellite.redraw();
+        street.redraw();
+      };
+      const winObj = globalThis as unknown as {
+        addEventListener?: (t: string, cb: () => void) => void;
+        removeEventListener?: (t: string, cb: () => void) => void;
+      };
+      winObj.addEventListener?.('online', handleOnline);
+
+      onMapModeNote?.('LEAFLET_WEB');
+      setLeafletReadyTick((t) => t + 1);
+
+      return () => {
+        winObj.removeEventListener?.('online', handleOnline);
+        satellite.off('tileload', handleTileLoad);
+        satellite.off('tileerror', handleTileError);
+        street.off('tileload', handleTileLoad);
+        street.off('tileerror', handleTileError);
+        leafletMarkersRef.current.forEach(({ marker }) => marker.remove());
+        leafletMarkersRef.current.clear();
+        leafletCircleRef.current?.remove();
+        leafletCircleRef.current = null;
+        leafletLayersRef.current = null;
+        leafletMapRef.current = null;
+        map.remove();
+      };
+    }, [useLeafletMode]);
+
+    // Switch Google Satellite <-> Google Normal road layers in-place preserving center & zoom
+    useEffect(() => {
+      const map = leafletMapRef.current;
+      const layers = leafletLayersRef.current;
+      if (!map || !layers) return;
+
+      tileFailureStreakRef.current = 0;
+      setTileNetworkWarning(false);
+
+      if (mapType === 'satellite') {
+        if (map.hasLayer(layers.street)) map.removeLayer(layers.street);
+        if (!map.hasLayer(layers.satellite)) layers.satellite.addTo(map);
+      } else {
+        if (map.hasLayer(layers.satellite)) map.removeLayer(layers.satellite);
+        if (!map.hasLayer(layers.street)) layers.street.addTo(map);
+      }
+    }, [mapType, leafletReadyTick]);
+
+    const handleContainerLayout = useCallback((_e: LayoutChangeEvent) => {
+      leafletMapRef.current?.invalidateSize({ animate: false });
+    }, []);
+
+    const fitAllMembersInternal = useCallback(() => {
+      if (isFallbackForced) {
+        fallbackRef.current?.fitAllMembers();
+        return;
+      }
+      const curMarkers = markersRef.current;
+      const curLoc = currentUserLocationRef.current;
+      const targets: Location[] =
+        curMarkers.length > 0
+          ? curMarkers.map((m) => m.location)
+          : curLoc
+          ? [curLoc]
+          : [];
+      if (targets.length === 0) return;
+
+      const padBottom = Math.max(92, Math.round(bottomPaddingRef.current + 16));
+
+      if (sdkStatus === 'READY' && mapInstanceRef.current && googleRef.current) {
+        if (targets.length === 1) {
+          mapInstanceRef.current.panTo({
+            lat: targets[0].latitude,
+            lng: targets[0].longitude,
+          });
+          mapInstanceRef.current.setZoom(17);
+          return;
+        }
+        const bounds = new googleRef.current.maps.LatLngBounds();
+        targets.forEach((loc) =>
+          bounds.extend({ lat: loc.latitude, lng: loc.longitude })
+        );
+        mapInstanceRef.current.fitBounds(bounds, {
+          top: 112,
+          right: 52,
+          bottom: padBottom,
+          left: 52,
+        });
+        return;
+      }
+
+      const lMap = leafletMapRef.current;
+      const L = leafletLibRef.current;
+      if (lMap && L) {
+        lMap.invalidateSize({ animate: false });
+        if (targets.length === 1) {
+          lMap.setView([targets[0].latitude, targets[0].longitude], 17, {
+            animate: true,
+          });
+          return;
+        }
+        const bounds = L.latLngBounds(
+          targets.map((loc) => [loc.latitude, loc.longitude] as [number, number])
+        );
+        lMap.fitBounds(bounds, {
+          paddingTopLeft: [48, 120],
+          paddingBottomRight: [48, padBottom],
+          maxZoom: 18,
+          animate: true,
+        });
+      }
+    }, [isFallbackForced, sdkStatus]);
+
+    const fitAllMembersRef = useRef(fitAllMembersInternal);
+    fitAllMembersRef.current = fitAllMembersInternal;
+
+    // Auto-fit ONLY once per opened room transition (never overrides manual zoom/pan on live updates)
+    useEffect(() => {
+      if (isFallbackForced) return;
+      const isMapReady =
+        (sdkStatus === 'READY' && Boolean(mapInstanceRef.current)) ||
+        (useLeafletMode && Boolean(leafletMapRef.current));
+      if (!isMapReady) return;
+
+      const roomKey = roomId ?? 'default';
+      if (selectedUserId && autoFitStateRef.current?.startsWith(`${roomKey}:`)) {
+        return;
+      }
+      if (markers.length > 0) {
+        const nextMode = `${roomKey}:${markers.length > 1 ? 'multi' : 'single'}`;
+        if (autoFitStateRef.current !== nextMode) {
+          autoFitStateRef.current = nextMode;
+          fitAllMembersRef.current();
+        }
+        return;
+      }
       if (
         currentUserLocation &&
         !currentUserLocation.isSample &&
-        !hasCenteredRealGpsRef.current
+        autoFitStateRef.current !== `${roomKey}:self`
       ) {
-        hasCenteredRealGpsRef.current = true;
-        setEmbedState({
-          lat: currentUserLocation.latitude,
-          lng: currentUserLocation.longitude,
-          zoom: 17,
-        });
-        if (mapInstanceRef.current) {
+        autoFitStateRef.current = `${roomKey}:self`;
+        if (sdkStatus === 'READY' && mapInstanceRef.current) {
           mapInstanceRef.current.panTo({
             lat: currentUserLocation.latitude,
             lng: currentUserLocation.longitude,
           });
           mapInstanceRef.current.setZoom(17);
+        } else if (leafletMapRef.current) {
+          leafletMapRef.current.setView(
+            [currentUserLocation.latitude, currentUserLocation.longitude],
+            17,
+            { animate: true }
+          );
         }
-      } else if (
-        currentUserLocation &&
-        !currentUserLocation.isSample &&
-        embedState.lat === null
-      ) {
-        setEmbedState({
-          lat: currentUserLocation.latitude,
-          lng: currentUserLocation.longitude,
-          zoom: 17,
-        });
       }
-    }, [currentUserLocation, embedState.lat]);
+    }, [
+      currentUserLocation,
+      isFallbackForced,
+      leafletReadyTick,
+      markers.length,
+      roomId,
+      sdkStatus,
+      selectedUserId,
+      useLeafletMode,
+    ]);
 
-    // Update accuracy circle and markers cleanly when coordinates or selection change.
+    // Update Leaflet geographically anchored markers + accuracy circle cleanly
+    useEffect(() => {
+      const map = leafletMapRef.current;
+      const L = leafletLibRef.current;
+      if (!useLeafletMode || !map || !L) return;
+
+      if (
+        currentUserLocation &&
+        typeof currentUserLocation.accuracyMeters === 'number' &&
+        currentUserLocation.accuracyMeters > 0
+      ) {
+        const strokeCol = mapType === 'satellite' ? '#FFFFFF' : colors.accentPrimary;
+        if (!leafletCircleRef.current) {
+          leafletCircleRef.current = L.circle(
+            [currentUserLocation.latitude, currentUserLocation.longitude],
+            {
+              radius: currentUserLocation.accuracyMeters,
+              color: strokeCol,
+              opacity: mapType === 'satellite' ? 0.85 : 0.65,
+              weight: 1.75,
+              fillColor: colors.accentPrimary,
+              fillOpacity: 0.22,
+              interactive: false,
+            }
+          ).addTo(map);
+        } else {
+          leafletCircleRef.current.setLatLng([
+            currentUserLocation.latitude,
+            currentUserLocation.longitude,
+          ]);
+          leafletCircleRef.current.setRadius(currentUserLocation.accuracyMeters);
+          leafletCircleRef.current.setStyle({
+            color: strokeCol,
+            opacity: mapType === 'satellite' ? 0.85 : 0.65,
+          });
+        }
+      } else if (leafletCircleRef.current) {
+        leafletCircleRef.current.remove();
+        leafletCircleRef.current = null;
+      }
+
+      const clustered = clusterMapMarkers(markers, mapZoomLevel, selectedUserId);
+      const activeIds = new Set<string>();
+
+      clustered.forEach((entry) => {
+        activeIds.add(entry.id);
+
+        if (entry.kind === 'cluster') {
+          const html = renderClusterMarkerHtml(entry.items.length);
+          const sig = `cluster:${entry.items.length}`;
+          const existing = leafletMarkersRef.current.get(entry.id);
+
+          if (existing) {
+            existing.marker.setLatLng([entry.latitude, entry.longitude]);
+            existing.marker.setZIndexOffset(250);
+            if (existing.signature !== sig) {
+              existing.marker.setIcon(
+                L.divIcon({
+                  className: 'findmycrew-leaflet-pin',
+                  html,
+                  iconSize: [86, 82],
+                  iconAnchor: [43, 62],
+                })
+              );
+              existing.signature = sig;
+            }
+          } else {
+            const marker = L.marker([entry.latitude, entry.longitude], {
+              icon: L.divIcon({
+                className: 'findmycrew-leaflet-pin',
+                html,
+                iconSize: [86, 82],
+                iconAnchor: [43, 62],
+              }),
+              zIndexOffset: 250,
+            }).addTo(map);
+            marker.on('click', () => {
+              const bounds = L.latLngBounds(
+                entry.items.map(
+                  (m) => [m.location.latitude, m.location.longitude] as [number, number]
+                )
+              );
+              map.fitBounds(bounds, {
+                paddingTopLeft: [48, 120],
+                paddingBottomRight: [48, Math.max(96, bottomPaddingRef.current + 16)],
+                maxZoom: 18,
+              });
+            });
+            leafletMarkersRef.current.set(entry.id, { marker, signature: sig });
+          }
+          return;
+        }
+
+        const item = entry.item;
+        const isSelected = selectedUserId === item.member.userId;
+        const zOffset = isSelected ? 400 : item.isCurrentUser ? 300 : 200;
+        const html = renderMemberMarkerHtml(item, isSelected);
+        const sig = `${html}:${zOffset}`;
+        const existing = leafletMarkersRef.current.get(entry.id);
+
+        if (existing) {
+          existing.marker.setLatLng([
+            item.location.latitude,
+            item.location.longitude,
+          ]);
+          existing.marker.setZIndexOffset(zOffset);
+          if (existing.signature !== sig) {
+            existing.marker.setIcon(
+              L.divIcon({
+                className: 'findmycrew-leaflet-pin',
+                html,
+                iconSize: [110, 84],
+                iconAnchor: [55, 62],
+              })
+            );
+            existing.signature = sig;
+          }
+        } else {
+          const targetUserId = item.member.userId;
+          const marker = L.marker(
+            [item.location.latitude, item.location.longitude],
+            {
+              icon: L.divIcon({
+                className: 'findmycrew-leaflet-pin',
+                html,
+                iconSize: [110, 84],
+                iconAnchor: [55, 62],
+              }),
+              zIndexOffset: zOffset,
+            }
+          ).addTo(map);
+          marker.on('click', () => onSelectMemberRef.current(targetUserId));
+          leafletMarkersRef.current.set(entry.id, { marker, signature: sig });
+        }
+      });
+
+      Array.from(leafletMarkersRef.current.entries()).forEach(([id, rec]) => {
+        if (!activeIds.has(id)) {
+          rec.marker.remove();
+          leafletMarkersRef.current.delete(id);
+        }
+      });
+    }, [
+      currentUserLocation,
+      leafletReadyTick,
+      mapType,
+      mapZoomLevel,
+      markers,
+      selectedUserId,
+      useLeafletMode,
+    ]);
+
+    // Update Google Maps JS SDK overlays and accuracy circle when sdkStatus === 'READY'
     useEffect(() => {
       const map = mapInstanceRef.current;
       const googleNs = googleRef.current;
@@ -360,41 +898,43 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         }
       }
 
-      markers.forEach((item) => {
+      const currentZoom = map.getZoom() ?? mapZoomLevel;
+      const clustered = clusterMapMarkers(markers, currentZoom, selectedUserId);
+
+      clustered.forEach((entry) => {
+        if (entry.kind === 'cluster') {
+          const clusterOverlay = new HtmlMarkerOverlay(
+            entry.latitude,
+            entry.longitude,
+            renderClusterMarkerHtml(entry.items.length),
+            25,
+            () => {
+              const bounds = new googleNs.maps.LatLngBounds();
+              entry.items.forEach((m) =>
+                bounds.extend({ lat: m.location.latitude, lng: m.location.longitude })
+              );
+              map.fitBounds(bounds, {
+                top: 112,
+                right: 52,
+                bottom: Math.max(96, Math.round(bottomPaddingRef.current + 16)),
+                left: 52,
+              });
+            }
+          );
+          clusterOverlay.setMap(map);
+          overlaysRef.current.push(clusterOverlay);
+          return;
+        }
+
+        const item = entry.item;
         const isSelected = selectedUserId === item.member.userId;
-        const circleBg = item.isCurrentUser
-          ? colors.accentSecondary
-          : item.member.markerColor;
-        const borderCol = isSelected ? colors.textPrimary : colors.white;
-        const dotCol = item.isCurrentUser
-          ? colors.success
-          : item.member.isSharingLocation
-          ? colors.success
-          : colors.warning;
-        const label = item.isCurrentUser
-          ? 'You (GPS)'
-          : item.member.user.fullName.split(' ')[0];
-
-        const html = `
-          <div style="display:flex;flex-direction:column;align-items:center;font-family:system-ui,-apple-system,sans-serif;">
-            <div style="padding:5px;border-radius:999px;border:1.5px solid ${isSelected ? colors.accentSecondary : colors.accentPrimary};background:rgba(120,149,121,0.22);">
-              <div style="position:relative;width:42px;height:42px;border-radius:999px;background:${circleBg};border:2.5px solid ${borderCol};display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:13px;box-shadow:0 4px 12px rgba(41,43,40,0.18);">
-                ${item.member.user.avatarInitials}
-                <span style="position:absolute;top:-2px;right:-2px;width:11px;height:11px;border-radius:999px;background:${dotCol};border:2px solid #fff;"></span>
-              </div>
-            </div>
-            <div style="margin-top:4px;background:${isSelected ? colors.accentSoft : colors.backgroundSecondary};border:1px solid ${item.isCurrentUser || isSelected ? colors.accentPrimary : colors.borderSubtle};border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;color:${isSelected ? colors.onPrimarySoft : colors.textPrimary};white-space:nowrap;box-shadow:0 2px 6px rgba(41,43,40,0.08);">
-              ${label}
-            </div>
-          </div>
-        `;
-
+        const targetId = item.member.userId;
         const overlay = new HtmlMarkerOverlay(
           item.location.latitude,
           item.location.longitude,
-          html,
+          renderMemberMarkerHtml(item, isSelected),
           isSelected ? 40 : item.isCurrentUser ? 30 : 20,
-          () => onSelectMember(item.member.userId)
+          () => onSelectMemberRef.current(targetId)
         );
         overlay.setMap(map);
         overlaysRef.current.push(overlay);
@@ -407,8 +947,8 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
     }, [
       currentUserLocation,
       mapType,
+      mapZoomLevel,
       markers,
-      onSelectMember,
       sdkStatus,
       selectedUserId,
     ]);
@@ -421,10 +961,13 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         }
         if (sdkStatus === 'READY' && mapInstanceRef.current) {
           const z = mapInstanceRef.current.getZoom() ?? 16;
-          mapInstanceRef.current.setZoom(Math.min(21, z + 1));
+          mapInstanceRef.current.setZoom(Math.min(MAX_MAP_ZOOM, z + 1));
           return;
         }
-        setEmbedState((prev) => ({ ...prev, zoom: Math.min(21, prev.zoom + 1) }));
+        if (leafletMapRef.current) {
+          const z = leafletMapRef.current.getZoom();
+          leafletMapRef.current.setZoom(Math.min(MAX_MAP_ZOOM, z + 1));
+        }
       },
       zoomOut: () => {
         if (isFallbackForced) {
@@ -433,17 +976,20 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         }
         if (sdkStatus === 'READY' && mapInstanceRef.current) {
           const z = mapInstanceRef.current.getZoom() ?? 16;
-          mapInstanceRef.current.setZoom(Math.max(2, z - 1));
+          mapInstanceRef.current.setZoom(Math.max(MIN_MAP_ZOOM, z - 1));
           return;
         }
-        setEmbedState((prev) => ({ ...prev, zoom: Math.max(2, prev.zoom - 1) }));
+        if (leafletMapRef.current) {
+          const z = leafletMapRef.current.getZoom();
+          leafletMapRef.current.setZoom(Math.max(MIN_MAP_ZOOM, z - 1));
+        }
       },
       recenterToUser: (overrideLocation) => {
         if (isFallbackForced) {
           fallbackRef.current?.recenterToUser(overrideLocation);
           return;
         }
-        const targetLoc = overrideLocation ?? currentUserLocation;
+        const targetLoc = overrideLocation ?? currentUserLocationRef.current;
         if (!targetLoc) return;
         if (sdkStatus === 'READY' && mapInstanceRef.current) {
           mapInstanceRef.current.panTo({
@@ -453,52 +999,13 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
           mapInstanceRef.current.setZoom(17);
           return;
         }
-        setEmbedState({
-          lat: targetLoc.latitude,
-          lng: targetLoc.longitude,
-          zoom: 17,
-        });
+        leafletMapRef.current?.setView(
+          [targetLoc.latitude, targetLoc.longitude],
+          17,
+          { animate: true }
+        );
       },
-      fitAllMembers: () => {
-        if (isFallbackForced) {
-          fallbackRef.current?.fitAllMembers();
-          return;
-        }
-        const targets =
-          markers.length > 0
-            ? markers.map((m) => m.location)
-            : currentUserLocation
-            ? [currentUserLocation]
-            : [];
-        if (targets.length === 0) return;
-
-        if (sdkStatus === 'READY' && mapInstanceRef.current && googleRef.current) {
-          if (targets.length === 1) {
-            mapInstanceRef.current.panTo({
-              lat: targets[0].latitude,
-              lng: targets[0].longitude,
-            });
-            mapInstanceRef.current.setZoom(17);
-            return;
-          }
-          const bounds = new googleRef.current.maps.LatLngBounds();
-          targets.forEach((loc) =>
-            bounds.extend({ lat: loc.latitude, lng: loc.longitude })
-          );
-          mapInstanceRef.current.fitBounds(bounds, 84);
-          return;
-        }
-
-        const avgLat =
-          targets.reduce((acc, item) => acc + item.latitude, 0) / targets.length;
-        const avgLng =
-          targets.reduce((acc, item) => acc + item.longitude, 0) / targets.length;
-        setEmbedState({
-          lat: avgLat,
-          lng: avgLng,
-          zoom: targets.length === 1 ? 17 : 13,
-        });
-      },
+      fitAllMembers: fitAllMembersInternal,
       focusOnLocation: (latitude, longitude) => {
         if (isFallbackForced) {
           fallbackRef.current?.focusOnLocation(latitude, longitude);
@@ -506,10 +1013,17 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         }
         if (sdkStatus === 'READY' && mapInstanceRef.current) {
           mapInstanceRef.current.panTo({ lat: latitude, lng: longitude });
-          mapInstanceRef.current.setZoom(17);
+          const z = mapInstanceRef.current.getZoom() ?? 16;
+          mapInstanceRef.current.setZoom(Math.min(MAX_MAP_ZOOM, Math.max(z, 17)));
           return;
         }
-        setEmbedState({ lat: latitude, lng: longitude, zoom: 17 });
+        if (leafletMapRef.current) {
+          leafletMapRef.current.setView(
+            [latitude, longitude],
+            Math.min(MAX_MAP_ZOOM, Math.max(leafletMapRef.current.getZoom(), 17)),
+            { animate: true }
+          );
+        }
       },
     }));
 
@@ -517,32 +1031,19 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
       return (
         <InteractiveMapCanvas
           ref={fallbackRef}
+          roomId={roomId}
           markers={markers}
           currentUserLocation={currentUserLocation}
           selectedUserId={selectedUserId}
           mapType={mapType}
+          bottomPadding={bottomPadding}
           onSelectMember={onSelectMember}
         />
       );
     }
 
-    const activeCoord =
-      embedState.lat !== null && embedState.lng !== null
-        ? { lat: embedState.lat, lng: embedState.lng }
-        : currentUserLocation
-        ? { lat: currentUserLocation.latitude, lng: currentUserLocation.longitude }
-        : null;
-    const activeZoom =
-      embedState.lat === null && currentUserLocation ? 17 : embedState.zoom;
-
-    // t=k renders Google Maps Satellite View; t=m renders Normal Street Map View.
-    const embedLayer = mapType === 'satellite' ? 'k' : 'm';
-    const embedUrl = activeCoord
-      ? `https://maps.google.com/maps?q=${activeCoord.lat},${activeCoord.lng}&z=${activeZoom}&t=${embedLayer}&hl=en&output=embed`
-      : `https://maps.google.com/maps?ll=20,0&z=2&t=${embedLayer}&hl=en&output=embed`;
-
     return (
-      <View style={styles.container}>
+      <View style={styles.container} onLayout={handleContainerLayout}>
         {sdkStatus === 'READY' || sdkStatus === 'LOADING' ? (
           React.createElement('div', {
             ref: mapHostRef,
@@ -554,24 +1055,26 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
             },
           })
         ) : (
-          <View style={styles.embedWrap}>
-            {React.createElement('iframe', {
-              key: embedUrl,
-              src: embedUrl,
-              title:
-                mapType === 'satellite'
-                  ? 'FindMyCrew Google Satellite Map'
-                  : 'FindMyCrew Google Normal Map',
-              loading: 'lazy',
-              referrerPolicy: 'no-referrer-when-downgrade',
-              style: {
-                width: '100%',
-                height: '100%',
-                border: 0,
-              },
-            })}
-          </View>
+          React.createElement('div', {
+            ref: leafletHostRef,
+            'data-testid': 'leaflet-web-map',
+            style: {
+              width: '100%',
+              height: '100%',
+              backgroundColor:
+                mapType === 'satellite' ? '#1E2421' : '#F3F1EA',
+            },
+          })
         )}
+
+        {tileNetworkWarning ? (
+          <View style={[styles.tileWarningPill, shadows.card]} pointerEvents="none">
+            <Ionicons name="cloud-offline-outline" size={14} color={colors.warning} />
+            <Text style={styles.tileWarningText}>
+              Map tiles temporarily unavailable — check internet connection
+            </Text>
+          </View>
+        ) : null}
       </View>
     );
   }
@@ -583,8 +1086,26 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.backgroundPrimary,
+    position: 'relative',
   },
-  embedWrap: {
-    flex: 1,
+  tileWarningPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    bottom: 102,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.backgroundGlass,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.sm + 4,
+    paddingVertical: 6,
+    zIndex: 45,
+  },
+  tileWarningText: {
+    color: colors.textPrimary,
+    fontSize: 11,
+    fontWeight: '700',
   },
 });

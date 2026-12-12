@@ -2,6 +2,7 @@ package com.findmycrew.websocket;
 
 import com.findmycrew.security.CustomUserDetailsService;
 import com.findmycrew.security.JwtService;
+import com.findmycrew.security.TokenSessionService;
 import com.findmycrew.security.UserPrincipal;
 import com.findmycrew.service.RoomService;
 import io.jsonwebtoken.Claims;
@@ -45,17 +46,20 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     private final CustomUserDetailsService userDetailsService;
     private final RoomService roomService;
     private final WebSocketSessionRegistry sessionRegistry;
+    private final TokenSessionService tokenSessionService;
 
     public StompAuthChannelInterceptor(
         JwtService jwtService,
         CustomUserDetailsService userDetailsService,
         RoomService roomService,
-        WebSocketSessionRegistry sessionRegistry
+        WebSocketSessionRegistry sessionRegistry,
+        TokenSessionService tokenSessionService
     ) {
         this.jwtService = jwtService;
         this.userDetailsService = userDetailsService;
         this.roomService = roomService;
         this.sessionRegistry = sessionRegistry;
+        this.tokenSessionService = tokenSessionService;
     }
 
     @Override
@@ -93,6 +97,10 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
         try {
             Claims claims = jwtService.parseClaims(token);
+            String jti = jwtService.extractJti(claims);
+            if (jti != null && tokenSessionService.isAccessTokenRevoked(jti)) {
+                throw new AccessDeniedException("Authentication token was revoked. Please sign in again.");
+            }
             UUID userId = UUID.fromString(claims.getSubject());
             UserPrincipal principal = userDetailsService.loadUserById(userId);
             UsernamePasswordAuthenticationToken auth =

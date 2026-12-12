@@ -21,6 +21,8 @@ export type ApiErrorType =
   | 'ADMIN_TRANSFER_REQUIRED'
   | 'INVALID_TOKEN'
   | 'TOKEN_EXPIRED'
+  | 'TOKEN_REVOKED'
+  | 'RATE_LIMIT_EXCEEDED'
   | 'UNAUTHORIZED'
   | 'INTERNAL_ERROR'
   | 'TIMEOUT'
@@ -141,6 +143,58 @@ function extractNativeMetroOrigin(): {
   }
 }
 
+const ANDROID_EMULATOR_SIGNAL_REGEX =
+  /sdk_gphone|google_sdk|android sdk built for|emulator|simulator|\b(ranchu|goldfish|vbox86|genymotion|droid4x|bluestacks|ldplayer|nox)\b/i;
+
+export function isAndroidEmulator(): boolean {
+  if (Platform.OS !== 'android') {
+    return false;
+  }
+
+  const constants = (Platform.constants ?? {}) as {
+    Brand?: unknown;
+    Manufacturer?: unknown;
+    Model?: unknown;
+    Fingerprint?: unknown;
+    Hardware?: unknown;
+    Product?: unknown;
+  };
+
+  const entries = [
+    constants.Brand,
+    constants.Manufacturer,
+    constants.Model,
+    constants.Fingerprint,
+    constants.Hardware,
+    constants.Product,
+  ]
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+    .map((value) => value.trim());
+
+  if (entries.length === 0) {
+    // Synthetic test environments mocking Platform.OS = 'android' without Build constants default to emulator.
+    return true;
+  }
+
+  if (
+    typeof constants.Fingerprint === 'string' &&
+    /^(generic|unknown)/i.test(constants.Fingerprint.trim())
+  ) {
+    return true;
+  }
+  if (typeof constants.Brand === 'string' && /^(generic|unknown)$/i.test(constants.Brand.trim())) {
+    return true;
+  }
+  if (
+    typeof constants.Manufacturer === 'string' &&
+    /^(generic|unknown)$/i.test(constants.Manufacturer.trim())
+  ) {
+    return true;
+  }
+
+  return entries.some((value) => ANDROID_EMULATOR_SIGNAL_REGEX.test(value));
+}
+
 export function resolveApiBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_API_BASE_URL;
   if (configured && configured.trim().length > 0) {
@@ -204,12 +258,33 @@ export function resolveApiBaseUrl(): string {
     }
   }
 
-  if (configuredTunnelBackend) {
-    return normalizeApiBaseUrl(configuredTunnelBackend);
+  if (Platform.OS === 'android') {
+    if (isAndroidEmulator()) {
+      const configuredEmulatorBackend =
+        process.env.EXPO_PUBLIC_ANDROID_EMULATOR_API_BASE_URL?.trim() || '';
+      if (configuredEmulatorBackend) {
+        return normalizeApiBaseUrl(configuredEmulatorBackend);
+      }
+      if (configuredTunnelBackend) {
+        return normalizeApiBaseUrl(configuredTunnelBackend);
+      }
+      return 'http://10.0.2.2:8080/api';
+    }
+
+    const configuredPhysicalBackend =
+      process.env.EXPO_PUBLIC_ANDROID_PHYSICAL_API_BASE_URL?.trim() || '';
+    if (configuredPhysicalBackend) {
+      return normalizeApiBaseUrl(configuredPhysicalBackend);
+    }
+    if (configuredTunnelBackend) {
+      return normalizeApiBaseUrl(configuredTunnelBackend);
+    }
+    // Never fall back to 10.0.2.2 on a physical Android device.
+    return DEFAULT_API_CONFIG.restBaseUrl;
   }
 
-  if (Platform.OS === 'android') {
-    return 'http://10.0.2.2:8080/api';
+  if (configuredTunnelBackend) {
+    return normalizeApiBaseUrl(configuredTunnelBackend);
   }
   return DEFAULT_API_CONFIG.restBaseUrl;
 }
@@ -265,11 +340,27 @@ function classifyHttpError(
       message: fallbackMessage ?? 'Your session has expired. Please sign in again.',
     };
   }
+  if (code === 'TOKEN_REVOKED') {
+    return {
+      errorType: 'TOKEN_REVOKED',
+      message:
+        fallbackMessage ??
+        'Your session was signed out or revoked. Please sign in again.',
+    };
+  }
   if (code === 'INVALID_TOKEN') {
     return {
       errorType: 'INVALID_TOKEN',
       message:
         fallbackMessage ?? 'Your authentication token is invalid. Please sign in again.',
+    };
+  }
+  if (status === 429 || code === 'RATE_LIMIT_EXCEEDED') {
+    return {
+      errorType: 'RATE_LIMIT_EXCEEDED',
+      message:
+        fallbackMessage ??
+        'Too many requests from this device. Please wait a moment and try again.',
     };
   }
   if (code === 'INVALID_CREDENTIALS') {
@@ -406,6 +497,108 @@ interface RequestOptions {
   accept?: string;
 }
 
+export interface AuthSessionRotationPayload {
+  accessToken: string;
+  refreshToken: string | null;
+}
+
+export interface AuthSessionEventListener {
+  onTokensRotated?: (payload: AuthSessionRotationPayload) => void;
+  onSessionInvalidated?: (reason: string) => void;
+}
+
+const authSessionListeners = new Set<AuthSessionEventListener>();
+let inFlightRefreshPromise: Promise<string | null> | null = null;
+
+export function subscribeAuthSessionEvents(
+  listener: AuthSessionEventListener
+): () => void {
+  authSessionListeners.add(listener);
+  return () => {
+    authSessionListeners.delete(listener);
+  };
+}
+
+function notifyTokensRotated(payload: AuthSessionRotationPayload) {
+  authSessionListeners.forEach((listener) => {
+    try {
+      listener.onTokensRotated?.(payload);
+    } catch {
+      // Ignore subscriber errors
+    }
+  });
+}
+
+function notifySessionInvalidated(reason: string) {
+  authSessionListeners.forEach((listener) => {
+    try {
+      listener.onSessionInvalidated?.(reason);
+    } catch {
+      // Ignore subscriber errors
+    }
+  });
+}
+
+export async function refreshAccessTokenSingleFlight(): Promise<string | null> {
+  if (inFlightRefreshPromise) {
+    return inFlightRefreshPromise;
+  }
+  inFlightRefreshPromise = (async () => {
+    const refreshToken = await tokenStorage.getRefreshToken();
+    if (!refreshToken) {
+      return null;
+    }
+    const baseUrl = resolveApiBaseUrl();
+    const controller = new AbortController();
+    const timeoutHandle = setTimeout(() => controller.abort(), DEFAULT_API_CONFIG.timeoutMs);
+    try {
+      const response = await fetch(`${baseUrl}/auth/refresh`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ refreshToken }),
+        signal: controller.signal,
+      });
+      const rawText = await response.text();
+      let parsed: Record<string, unknown> | null = null;
+      if (rawText) {
+        try {
+          parsed = JSON.parse(rawText) as Record<string, unknown>;
+        } catch {
+          parsed = null;
+        }
+      }
+      if (!response.ok || !parsed || typeof parsed.accessToken !== 'string') {
+        if (response.status === 401 || response.status === 403) {
+          await tokenStorage.clearToken();
+          const msg =
+            (parsed && typeof parsed.message === 'string' && parsed.message) ||
+            'Your session expired or was signed out. Please sign in again.';
+          notifySessionInvalidated(msg);
+        }
+        return null;
+      }
+      const nextAccess = parsed.accessToken;
+      const nextRefresh =
+        typeof parsed.refreshToken === 'string' ? parsed.refreshToken : refreshToken;
+      const remember = await tokenStorage.getRememberSession();
+      await tokenStorage.saveTokens(nextAccess, nextRefresh, remember);
+      notifyTokensRotated({ accessToken: nextAccess, refreshToken: nextRefresh });
+      return nextAccess;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeoutHandle);
+    }
+  })().finally(() => {
+    inFlightRefreshPromise = null;
+  });
+
+  return inFlightRefreshPromise;
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestOptions = {}
@@ -463,6 +656,26 @@ export async function apiRequest<T>(
     }
 
     if (!response.ok) {
+      if (
+        response.status === 401 &&
+        authenticated &&
+        !(options as RequestOptions & { _retriedAfterRefresh?: boolean })
+          ._retriedAfterRefresh &&
+        !path.startsWith('/auth/refresh') &&
+        !path.startsWith('/auth/login') &&
+        !path.startsWith('/auth/register') &&
+        !path.startsWith('/auth/logout') &&
+        !path.startsWith('/auth/demo')
+      ) {
+        const refreshedAccessToken = await refreshAccessTokenSingleFlight();
+        if (refreshedAccessToken) {
+          return apiRequest<T>(path, {
+            ...options,
+            _retriedAfterRefresh: true,
+          } as RequestOptions);
+        }
+      }
+
       const errorBody = parsedJson as {
         code?: string;
         message?: string;
@@ -677,6 +890,10 @@ export function getApiErrorBannerTitle(
       return 'Network Timeout';
     case 'TOKEN_EXPIRED':
       return 'Session Expired';
+    case 'TOKEN_REVOKED':
+      return 'Session Signed Out';
+    case 'RATE_LIMIT_EXCEEDED':
+      return 'Too Many Requests';
     case 'INVALID_TOKEN':
       return 'Invalid Session Token';
     case 'ACCOUNT_NOT_FOUND':

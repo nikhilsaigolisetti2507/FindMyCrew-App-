@@ -711,19 +711,28 @@ describe('FindMyCrew Phase 3 UI & Room Management Flows', () => {
 
     await waitFor(() => {
       expect(ExpoLocation.requestForegroundPermissionsAsync).toHaveBeenCalledTimes(1);
-      expect(mapView.getByText('Current Location: Detected')).toBeTruthy();
-      expect(mapView.getAllByText(/12\.97160° N/).length).toBeGreaterThan(0);
+      expect(mapView.getByText('You (GPS)')).toBeTruthy();
       expect(mapView.getAllByText(/±16 meters/).length).toBeGreaterThan(0);
+      expect(mapView.getByLabelText('Map marker for Alex Mercer').props.coordinate).toEqual({
+        latitude: 12.9716,
+        longitude: 77.5946,
+      });
     });
 
     // Satellite View must be selected by default on Google Maps
     expect(mapView.getByTestId('mock-map-view').props.provider).toBe('google');
     expect(mapView.getByTestId('mock-map-view').props.mapType).toBe('satellite');
 
+    // Tapping self marker opens telemetry card smoothly while keeping bottom panel collapsible
+    await fireEvent.press(mapView.getByLabelText('Map marker for Alex Mercer'));
+    await waitFor(() => {
+      expect(mapView.getAllByText(/12\.97160° N/).length).toBeGreaterThan(0);
+    });
+
     // Switch to Normal View and verify marker/coordinates remain intact
     await fireEvent.press(mapView.getByLabelText('Switch to Normal map view'));
     expect(mapView.getByTestId('mock-map-view').props.mapType).toBe('standard');
-    expect(mapView.getByText('Current Location: Detected')).toBeTruthy();
+    expect(mapView.getAllByText(/12\.97160° N/).length).toBeGreaterThan(0);
 
     // Switch back to Satellite View
     await fireEvent.press(mapView.getByLabelText('Switch to Satellite map view'));

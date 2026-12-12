@@ -4,6 +4,7 @@ import {
   Modal,
   RefreshControl,
   StyleSheet,
+  Switch,
   Text,
   TouchableOpacity,
   TouchableWithoutFeedback,
@@ -48,14 +49,16 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
     fetchRoomDetails,
     leaveRoom,
     deleteRoom,
+    regenerateRoomInviteCode,
+    toggleRoomLocationSharing,
     removeMember,
     updateMemberRole,
     isBusy,
   } = useCrew();
   const {
     isSharingEnabled,
-    memberMapLocationsByUserId,
-    memberPresenceByUserId,
+    getRoomMapLocations,
+    getRoomMemberPresence,
     refreshRoomLocations,
   } = useLiveSync();
   const { currentLocation } = useCurrentLocation();
@@ -67,6 +70,7 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
   const [settingsSheetOpen, setSettingsSheetOpen] = useState(false);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [confirmRegenOpen, setConfirmRegenOpen] = useState(false);
   const [selectedMember, setSelectedMember] = useState<RoomMember | null>(null);
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
 
@@ -78,6 +82,16 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
     () =>
       currentLocation ? toMapLocation(activeUser.id, currentLocation) : undefined,
     [activeUser.id, currentLocation]
+  );
+
+  const roomPresenceByUserId = useMemo(
+    () => getRoomMemberPresence(roomId),
+    [getRoomMemberPresence, roomId]
+  );
+
+  const roomMapLocationsByUserId = useMemo(
+    () => getRoomMapLocations(roomId),
+    [getRoomMapLocations, roomId]
   );
 
   const members = useMemo(
@@ -96,7 +110,7 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
             lastSeenAt: selfMapLocation?.updatedAt ?? m.lastSeenAt,
           };
         }
-        const synced = memberPresenceByUserId[m.userId];
+        const synced = roomPresenceByUserId[m.userId];
         if (!synced) return m;
         return {
           ...m,
@@ -109,8 +123,8 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
     [
       activeUser.id,
       isSharingEnabled,
-      memberPresenceByUserId,
       rawMembers,
+      roomPresenceByUserId,
       selfMapLocation,
     ]
   );
@@ -206,6 +220,42 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
     } catch (err) {
       const title = getApiErrorBannerTitle(err, 'Unable to Delete Room');
       const msg = err instanceof Error ? err.message : 'Unable to delete room.';
+      showToast(title, msg, 'error');
+    }
+  };
+
+  const handleToggleRoomLocationSharing = async (nextShared: boolean) => {
+    try {
+      await toggleRoomLocationSharing(room.id, nextShared);
+      await refreshRoomLocations(room.id);
+      showToast(
+        nextShared ? 'Sharing Enabled for Room' : 'Sharing Paused for Room',
+        nextShared
+          ? `Your live GPS can now be seen in "${room.name}" while sharing is ON.`
+          : `Members of "${room.name}" can no longer see your coordinates.`,
+        'info'
+      );
+    } catch (err) {
+      const title = getApiErrorBannerTitle(err, 'Room Privacy Update Failed');
+      const msg =
+        err instanceof Error ? err.message : 'Unable to update room privacy setting.';
+      showToast(title, msg, 'error');
+    }
+  };
+
+  const handleRegenerateInviteConfirmed = async () => {
+    setConfirmRegenOpen(false);
+    try {
+      const updated = await regenerateRoomInviteCode(room.id);
+      showToast(
+        'Invite Code Regenerated',
+        `New room code is ${updated.inviteCode}. Previous code has been revoked.`,
+        'success'
+      );
+    } catch (err) {
+      const title = getApiErrorBannerTitle(err, 'Regenerate Failed');
+      const msg =
+        err instanceof Error ? err.message : 'Unable to regenerate room invite code.';
       showToast(title, msg, 'error');
     }
   };
@@ -387,7 +437,7 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
               ? isSharingEnabled
                 ? selfMapLocation
                 : undefined
-              : memberMapLocationsByUserId[member.userId]
+              : roomMapLocationsByUserId[member.userId]
           }
           isCurrentUser={member.userId === activeUser.id}
           onPress={() => {
@@ -503,6 +553,54 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
                 </View>
 
                 <View style={styles.sheetActions}>
+                  <View
+                    style={[
+                      styles.adminInfoBox,
+                      { justifyContent: 'space-between', marginBottom: spacing.xs },
+                    ]}
+                  >
+                    <View style={{ flex: 1, paddingRight: spacing.sm }}>
+                      <Text
+                        style={{
+                          color: colors.textPrimary,
+                          fontSize: 13,
+                          fontWeight: '700',
+                        }}
+                      >
+                        Share Location with This Room
+                      </Text>
+                      <Text style={styles.sectionHint}>
+                        Allow members of "{room.name}" to see your live GPS while sharing is ON.
+                      </Text>
+                    </View>
+                    <Switch
+                      value={room.currentUserLocationShared ?? true}
+                      disabled={isBusy}
+                      onValueChange={(nextVal) =>
+                        handleToggleRoomLocationSharing(nextVal)
+                      }
+                      trackColor={{
+                        false: colors.borderStrong,
+                        true: colors.accentPrimary,
+                      }}
+                      thumbColor={colors.white}
+                      accessibilityLabel="Toggle room location sharing"
+                    />
+                  </View>
+
+                  {isAdmin ? (
+                    <SecondaryButton
+                      title="Regenerate Invite Code"
+                      icon="refresh-outline"
+                      variant="outline"
+                      disabled={isBusy}
+                      onPress={() => {
+                        setSettingsSheetOpen(false);
+                        setConfirmRegenOpen(true);
+                      }}
+                    />
+                  ) : null}
+
                   <SecondaryButton
                     title="Share Invitation Link"
                     icon="share-social-outline"
@@ -544,6 +642,16 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         icon="exit-outline"
         onConfirm={handleLeaveConfirmed}
         onCancel={() => setConfirmLeaveOpen(false)}
+      />
+
+      <ConfirmModal
+        visible={confirmRegenOpen}
+        title="Regenerate Invite Code?"
+        message={`This will revoke "${room.inviteCode}" immediately and issue a brand new invite code for "${room.name}".`}
+        confirmLabel="Regenerate Code"
+        icon="refresh-outline"
+        onCancel={() => setConfirmRegenOpen(false)}
+        onConfirm={handleRegenerateInviteConfirmed}
       />
 
       <ConfirmModal
