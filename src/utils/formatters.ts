@@ -106,3 +106,58 @@ export function generateMockInviteCode(prefixSeed?: string): string {
 
   return `${prefix}-${suffix}`;
 }
+
+export function calculateDistanceMeters(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+export function formatDistanceAway(
+  fromLat: number | null | undefined,
+  fromLon: number | null | undefined,
+  toLat: number | null | undefined,
+  toLon: number | null | undefined
+): string | null {
+  if (
+    typeof fromLat !== 'number' ||
+    typeof fromLon !== 'number' ||
+    typeof toLat !== 'number' ||
+    typeof toLon !== 'number'
+  ) {
+    return null;
+  }
+  const meters = calculateDistanceMeters(fromLat, fromLon, toLat, toLon);
+  if (!Number.isFinite(meters) || meters < 0) return null;
+  if (meters < 150) {
+    return `${Math.round(meters)} m away`;
+  }
+  const miles = meters / 1609.344;
+  if (miles < 10) {
+    return `${miles.toFixed(1)} mi away`;
+  }
+  return `${Math.round(miles)} mi away`;
+}
+
+export function formatShortTime(timestampMs: number | string): string {
+  const date = typeof timestampMs === 'number' ? new Date(timestampMs) : new Date(timestampMs);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}

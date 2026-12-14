@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius, shadows, spacing } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { IconButton } from '../buttons';
 
 interface MapControlsProps {
@@ -21,14 +22,18 @@ export const MapControls: React.FC<MapControlsProps> = ({
   onRefreshLocation,
   isRefreshingLocation = false,
 }) => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+
   return (
     <View style={styles.container}>
-      <View style={[styles.zoomGroup, shadows.floating]}>
+      <View style={[styles.zoomGroup, theme.shadows.floating]}>
         <IconButton
           icon="add"
           onPress={onZoomIn}
           accessibilityLabel="Zoom in"
           size={42}
+          color={theme.colors.textPrimary}
           style={styles.topZoomBtn}
         />
         <View style={styles.divider} />
@@ -37,6 +42,7 @@ export const MapControls: React.FC<MapControlsProps> = ({
           onPress={onZoomOut}
           accessibilityLabel="Zoom out"
           size={42}
+          color={theme.colors.textPrimary}
           style={styles.bottomZoomBtn}
         />
       </View>
@@ -46,8 +52,8 @@ export const MapControls: React.FC<MapControlsProps> = ({
         onPress={onRecenter}
         accessibilityLabel="Recenter map to your current location"
         size={44}
-        color={colors.accentSecondary}
-        backgroundColor={colors.backgroundGlass}
+        color={theme.colors.accentSecondary}
+        backgroundColor={theme.colors.backgroundGlass}
       />
 
       {onRefreshLocation ? (
@@ -57,15 +63,15 @@ export const MapControls: React.FC<MapControlsProps> = ({
           disabled={isRefreshingLocation}
           accessibilityRole="button"
           accessibilityLabel="Refresh current GPS location"
-          style={[styles.refreshBtn, shadows.card]}
+          style={[styles.refreshBtn, theme.shadows.card]}
         >
           {isRefreshingLocation ? (
-            <ActivityIndicator size="small" color={colors.accentSecondary} />
+            <ActivityIndicator size="small" color={theme.colors.accentSecondary} />
           ) : (
             <Ionicons
               name="refresh-outline"
               size={20}
-              color={colors.accentSecondary}
+              color={theme.colors.accentSecondary}
             />
           )}
         </TouchableOpacity>
@@ -76,48 +82,49 @@ export const MapControls: React.FC<MapControlsProps> = ({
         onPress={onFitAll}
         accessibilityLabel="Fit all map markers"
         size={44}
-        color={colors.textPrimary}
-        backgroundColor={colors.backgroundGlass}
+        color={theme.colors.textPrimary}
+        backgroundColor={theme.colors.backgroundGlass}
       />
     </View>
   );
 };
 
-const styles = StyleSheet.create({
-  container: {
-    gap: spacing.sm,
-    alignItems: 'center',
-  },
-  zoomGroup: {
-    backgroundColor: colors.backgroundGlass,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    overflow: 'hidden',
-  },
-  topZoomBtn: {
-    borderWidth: 0,
-    borderRadius: 0,
-    backgroundColor: 'transparent',
-  },
-  bottomZoomBtn: {
-    borderWidth: 0,
-    borderRadius: 0,
-    backgroundColor: 'transparent',
-  },
-  divider: {
-    height: 1,
-    backgroundColor: colors.divider,
-    marginHorizontal: 8,
-  },
-  refreshBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
-    backgroundColor: colors.backgroundGlass,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    container: {
+      gap: spacing.xs + 2,
+      alignItems: 'center',
+    },
+    zoomGroup: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      overflow: 'hidden',
+    },
+    topZoomBtn: {
+      borderWidth: 0,
+      borderRadius: 0,
+      backgroundColor: 'transparent',
+    },
+    bottomZoomBtn: {
+      borderWidth: 0,
+      borderRadius: 0,
+      backgroundColor: 'transparent',
+    },
+    divider: {
+      height: 1,
+      backgroundColor: theme.colors.divider,
+      marginHorizontal: 8,
+    },
+    refreshBtn: {
+      width: 44,
+      height: 44,
+      borderRadius: radius.lg,
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+  });

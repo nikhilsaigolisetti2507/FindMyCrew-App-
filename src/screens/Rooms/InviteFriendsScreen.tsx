@@ -12,7 +12,8 @@ import {
   StatusBadge,
 } from '../../components';
 import { APP_INFO } from '../../constants';
-import { colors, radius, spacing, typography } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { RoomInvitationStatus, RootStackParamList, User } from '../../types';
 import { useAuth, useCrew, useInviteActions, useToast } from '../../hooks';
 import { getApiErrorBannerTitle } from '../../services';
@@ -31,6 +32,8 @@ const INVITE_TONE: Record<
 };
 
 export const InviteFriendsScreen: React.FC<Props> = ({ route }) => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const { roomId } = route.params;
   const { user } = useAuth();
   const {
@@ -218,8 +221,8 @@ export const InviteFriendsScreen: React.FC<Props> = ({ route }) => {
                         selected
                           ? {
                               ...styles.limitChipBtn,
-                              borderColor: colors.accentPrimary,
-                              backgroundColor: colors.accentSoft,
+                              borderColor: theme.colors.accentPrimary,
+                              backgroundColor: theme.colors.accentSoft,
                             }
                           : styles.limitChipBtn
                       }
@@ -305,7 +308,7 @@ export const InviteFriendsScreen: React.FC<Props> = ({ route }) => {
 
           {isSearching ? (
             <View style={{ paddingVertical: spacing.lg, alignItems: 'center' }}>
-              <ActivityIndicator size="small" color={colors.accentSecondary} />
+              <ActivityIndicator size="small" color={theme.colors.accentSecondary} />
             </View>
           ) : candidates.length === 0 ? (
             <EmptyState
@@ -355,135 +358,136 @@ export const InviteFriendsScreen: React.FC<Props> = ({ route }) => {
   );
 };
 
-const styles = StyleSheet.create({
-  banner: {
-    marginBottom: spacing.md,
-  },
-  shareCard: {
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    padding: spacing.lg,
-    marginBottom: spacing.lg,
-  },
-  shareOverline: {
-    ...typography.overline,
-  },
-  codeText: {
-    color: colors.textPrimary,
-    fontSize: 26,
-    fontWeight: '800',
-    letterSpacing: 2,
-    marginTop: 6,
-  },
-  linkText: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    marginTop: 4,
-    marginBottom: spacing.md,
-  },
-  shareActions: {
-    flexDirection: 'row',
-    gap: spacing.sm + 2,
-  },
-  adminControlsBox: {
-    marginTop: spacing.md,
-    paddingTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.borderSubtle,
-    gap: spacing.sm + 2,
-  },
-  limitRow: {
-    gap: spacing.xs + 2,
-  },
-  limitLabel: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  limitChips: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    flexWrap: 'wrap',
-  },
-  limitChipBtn: {
-    minHeight: 34,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  invitationsSection: {
-    marginBottom: spacing.lg,
-  },
-  inviteItemCard: {
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.md,
-    marginBottom: spacing.sm + 2,
-    gap: spacing.sm,
-  },
-  inviteItemTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  inviteItemCode: {
-    color: colors.textPrimary,
-    fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: 1.2,
-  },
-  inviteItemMeta: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  inviteItemActions: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  smallActionBtn: {
-    minHeight: 36,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  sectionTitle: {
-    ...typography.h3,
-    marginBottom: spacing.sm + 2,
-  },
-  searchBar: {
-    marginBottom: spacing.md,
-  },
-  userCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 4,
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.md - 2,
-    marginBottom: spacing.sm + 2,
-  },
-  userInfo: {
-    flex: 1,
-  },
-  userName: {
-    color: colors.textPrimary,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  userMeta: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  inviteBtn: {
-    minHeight: 38,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    banner: {
+      marginBottom: spacing.md,
+    },
+    shareCard: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.xl,
+      borderWidth: 1,
+      borderColor: theme.colors.borderStrong,
+      padding: spacing.lg,
+      marginBottom: spacing.lg,
+    },
+    shareOverline: {
+      ...theme.typography.overline,
+    },
+    codeText: {
+      color: theme.colors.textPrimary,
+      fontSize: 26,
+      fontWeight: '800',
+      letterSpacing: 2,
+      marginTop: 6,
+    },
+    linkText: {
+      color: theme.colors.textSecondary,
+      fontSize: 12,
+      marginTop: 4,
+      marginBottom: spacing.md,
+    },
+    shareActions: {
+      flexDirection: 'row',
+      gap: spacing.sm + 2,
+    },
+    adminControlsBox: {
+      marginTop: spacing.md,
+      paddingTop: spacing.md,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.borderSubtle,
+      gap: spacing.sm + 2,
+    },
+    limitRow: {
+      gap: spacing.xs + 2,
+    },
+    limitLabel: {
+      color: theme.colors.textSecondary,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    limitChips: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+      flexWrap: 'wrap',
+    },
+    limitChipBtn: {
+      minHeight: 34,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    invitationsSection: {
+      marginBottom: spacing.lg,
+    },
+    inviteItemCard: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      padding: spacing.md,
+      marginBottom: spacing.sm + 2,
+      gap: spacing.sm,
+    },
+    inviteItemTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    inviteItemCode: {
+      color: theme.colors.textPrimary,
+      fontSize: 16,
+      fontWeight: '800',
+      letterSpacing: 1.2,
+    },
+    inviteItemMeta: {
+      color: theme.colors.textSecondary,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    inviteItemActions: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+    },
+    smallActionBtn: {
+      minHeight: 36,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+    },
+    sectionTitle: {
+      ...theme.typography.h3,
+      marginBottom: spacing.sm + 2,
+    },
+    searchBar: {
+      marginBottom: spacing.md,
+    },
+    userCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm + 4,
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      padding: spacing.md - 2,
+      marginBottom: spacing.sm + 2,
+    },
+    userInfo: {
+      flex: 1,
+    },
+    userName: {
+      color: theme.colors.textPrimary,
+      fontSize: 15,
+      fontWeight: '700',
+    },
+    userMeta: {
+      color: theme.colors.textSecondary,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    inviteBtn: {
+      minHeight: 38,
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+    },
+  });

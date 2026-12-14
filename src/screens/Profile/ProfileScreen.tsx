@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Modal,
+  RefreshControl,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -18,10 +19,10 @@ import {
   PrimaryButton,
   ScreenContainer,
   SecondaryButton,
-  StatusBadge,
 } from '../../components';
-import { colors, radius, shadows, spacing, typography } from '../../theme';
-import { MainTabParamList, RootStackParamList } from '../../types';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
+import { MainTabParamList, RootStackParamList, SharingPrecision } from '../../types';
 import { useAuth, useCrew, useToast } from '../../hooks';
 import { MOCK_CURRENT_USER } from '../../mock';
 import { validateFullName, validateUsername } from '../../utils';
@@ -32,15 +33,18 @@ type ProfileNavProp = CompositeNavigationProp<
 >;
 
 export const ProfileScreen: React.FC = () => {
+  const { theme, isDark, themePreference } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const navigation = useNavigation<ProfileNavProp>();
   const { user, updateProfile, logout, isLoading } = useAuth();
-  const { rooms, settings } = useCrew();
+  const { rooms, settings, refreshRooms, isLoadingRooms } = useCrew();
   const { showToast } = useToast();
 
   const activeUser = user ?? MOCK_CURRENT_USER;
 
   const [editVisible, setEditVisible] = useState(false);
   const [logoutModalVisible, setLogoutModalVisible] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const [fullName, setFullName] = useState(activeUser.fullName);
   const [username, setUsername] = useState(activeUser.username);
@@ -49,6 +53,9 @@ export const ProfileScreen: React.FC = () => {
     activeUser.profileImageUrl ?? ''
   );
   const [avatarColor, setAvatarColor] = useState(activeUser.avatarColor);
+  const [sharingPrecision, setSharingPrecision] = useState<SharingPrecision>(
+    activeUser.sharingPrecision === 'APPROXIMATE' ? 'APPROXIMATE' : 'PRECISE'
+  );
   const [editErrors, setEditErrors] = useState<{
     fullName?: string;
     username?: string;
@@ -61,6 +68,9 @@ export const ProfileScreen: React.FC = () => {
     setBio(activeUser.bio ?? '');
     setProfileImageUrl(activeUser.profileImageUrl ?? '');
     setAvatarColor(activeUser.avatarColor);
+    setSharingPrecision(
+      activeUser.sharingPrecision === 'APPROXIMATE' ? 'APPROXIMATE' : 'PRECISE'
+    );
     setEditErrors({});
     setEditVisible(true);
   };
@@ -82,6 +92,7 @@ export const ProfileScreen: React.FC = () => {
         bio,
         avatarColor,
         profileImageUrl: profileImageUrl.trim() || null,
+        sharingPrecision,
       });
       setEditVisible(false);
       showToast('Profile Updated', 'Saved changes to your account.', 'success');
@@ -90,6 +101,15 @@ export const ProfileScreen: React.FC = () => {
         err instanceof Error ? err.message : 'Unable to save profile changes.';
       setEditErrors({ api: msg });
       showToast('Update Failed', msg, 'error');
+    }
+  };
+
+  const handleRefreshProfile = async () => {
+    setRefreshing(true);
+    try {
+      await refreshRooms();
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -110,81 +130,96 @@ export const ProfileScreen: React.FC = () => {
   };
 
   return (
-    <ScreenContainer scrollable>
+    <ScreenContainer
+      scrollable
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing || isLoadingRooms}
+          onRefresh={handleRefreshProfile}
+          tintColor={theme.colors.accentPrimary}
+        />
+      }
+    >
       <View style={styles.header}>
         <Text style={styles.screenTitle}>Profile</Text>
-        <StatusBadge label={`ID: ${activeUser.id}`} tone="neutral" />
+        <TouchableOpacity
+          onPress={() => navigation.navigate('Settings')}
+          accessibilityRole="button"
+          accessibilityLabel="Open app settings"
+          style={styles.headerSettingsBtn}
+        >
+          <Ionicons name="settings-outline" size={20} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
       </View>
 
-      {/* Profile Hero Card */}
-      <View style={[styles.profileCard, shadows.card]}>
+      {/* Stitch Identity Block (Flat on canvas, horizontal 64px avatar + info) */}
+      <View style={styles.identityBlock}>
         <Avatar
           initials={activeUser.avatarInitials}
           color={activeUser.avatarColor}
           imageUrl={activeUser.profileImageUrl}
-          size={84}
+          size={64}
           presenceStatus={
             settings.isLocationSharingEnabled ? 'ONLINE' : 'SHARING_DISABLED'
           }
-          ringColor={colors.accentPrimary}
+          ringColor={theme.colors.accentPrimary}
         />
 
-        <Text style={styles.fullName}>{activeUser.fullName}</Text>
-        <Text style={styles.username}>@{activeUser.username}</Text>
-        <Text style={styles.email}>{activeUser.email}</Text>
-
-        {activeUser.bio ? (
-          <Text style={styles.bio}>{activeUser.bio}</Text>
-        ) : null}
-
-        <SecondaryButton
-          title="Edit Profile"
-          icon="create-outline"
-          variant="outline"
-          onPress={openEditModal}
-          style={styles.editBtn}
-        />
-      </View>
-
-      {/* Privacy Status Summary */}
-      <View style={styles.visibilityCard}>
-        <View style={styles.visHeader}>
-          <Ionicons
-            name={
-              settings.isLocationSharingEnabled
-                ? 'radio-outline'
-                : 'shield-checkmark-outline'
-            }
-            size={20}
-            color={
-              settings.isLocationSharingEnabled
-                ? colors.success
-                : colors.accentSecondary
-            }
-          />
-          <Text style={styles.visTitle}>Who Can See Your Location</Text>
+        <View style={styles.identityMeta}>
+          <Text style={styles.fullName} numberOfLines={1}>
+            {activeUser.fullName}
+          </Text>
+          <Text style={styles.email} numberOfLines={1}>
+            {activeUser.email}
+          </Text>
+          <View style={styles.identityStatusRow}>
+            <View
+              style={[
+                styles.liveDot,
+                {
+                  backgroundColor: settings.isLocationSharingEnabled
+                    ? theme.colors.success
+                    : theme.colors.textMuted,
+                },
+              ]}
+            />
+            <Text style={styles.liveRoomPillText} numberOfLines={1}>
+              {settings.isLocationSharingEnabled
+                ? `Live in ${rooms.length} room${rooms.length === 1 ? '' : 's'}`
+                : 'Location sharing paused'}
+            </Text>
+            <TouchableOpacity
+              onPress={openEditModal}
+              accessibilityRole="button"
+              style={styles.inlineEditChip}
+            >
+              <Text style={styles.inlineEditChipText}>Edit Profile</Text>
+            </TouchableOpacity>
+          </View>
         </View>
-        <Text style={styles.visText}>
-          {settings.isLocationSharingEnabled
-            ? `UI preview enabled: ${rooms.length} joined rooms are listed. Real GPS sharing starts in Phase 4.`
-            : 'Location sharing is OFF by default. Zero rooms can track your coordinates.'}
-        </Text>
       </View>
 
-      {/* Menu List */}
+      {activeUser.bio ? (
+        <Text style={styles.bio}>{activeUser.bio}</Text>
+      ) : null}
+
+      {/* Group 1: Location & Privacy */}
+      <Text style={styles.groupLabel}>Location & Privacy</Text>
       <View style={styles.menuCard}>
         <TouchableOpacity
-          onPress={() => navigation.navigate('RoomsTab')}
+          onPress={() => navigation.navigate('Settings')}
           style={styles.menuRow}
         >
-          <View style={[styles.menuIconWrap, { backgroundColor: colors.accentSoft }]}>
-            <Ionicons name="albums-outline" size={20} color={colors.accentPrimary} />
-          </View>
-          <View style={styles.menuTextWrap}>
-            <Text style={styles.menuTitle}>My Rooms</Text>
-            <Text style={styles.menuSub}>{rooms.length} active crew rooms</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          <Ionicons
+            name="locate-outline"
+            size={20}
+            color={theme.colors.textSecondary}
+          />
+          <Text style={styles.menuTitle}>Location permissions</Text>
+          <Text style={styles.menuRightValue}>
+            {settings.isLocationSharingEnabled ? 'Live active' : 'While using'}
+          </Text>
+          <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
         </TouchableOpacity>
 
         <View style={styles.divider} />
@@ -193,18 +228,16 @@ export const ProfileScreen: React.FC = () => {
           onPress={() => navigation.navigate('Settings')}
           style={styles.menuRow}
         >
-          <View style={[styles.menuIconWrap, { backgroundColor: colors.secondarySoft }]}>
-            <Ionicons
-              name="person-circle-outline"
-              size={20}
-              color={colors.onSecondarySoft}
-            />
-          </View>
-          <View style={styles.menuTextWrap}>
-            <Text style={styles.menuTitle}>Account Settings</Text>
-            <Text style={styles.menuSub}>Credentials, notifications & alerts</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          <Ionicons
+            name="radio-outline"
+            size={20}
+            color={theme.colors.textSecondary}
+          />
+          <Text style={styles.menuTitle}>Sharing preferences</Text>
+          <Text style={styles.menuRightValue}>
+            {activeUser.sharingPrecision === 'APPROXIMATE' ? 'Approximate' : 'Precise'}
+          </Text>
+          <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
         </TouchableOpacity>
 
         <View style={styles.divider} />
@@ -213,30 +246,85 @@ export const ProfileScreen: React.FC = () => {
           onPress={() => navigation.navigate('Settings')}
           style={styles.menuRow}
         >
-          <View style={[styles.menuIconWrap, { backgroundColor: colors.successSoft }]}>
-            <Ionicons
-              name="lock-closed-outline"
-              size={20}
-              color={colors.success}
-            />
-          </View>
-          <View style={styles.menuTextWrap}>
-            <Text style={styles.menuTitle}>Privacy Settings</Text>
-            <Text style={styles.menuSub}>
-              Location sharing toggle & consent rules
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          <Ionicons
+            name="shield-outline"
+            size={20}
+            color={theme.colors.textSecondary}
+          />
+          <Text style={styles.menuTitle}>Privacy settings</Text>
+          <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
         </TouchableOpacity>
       </View>
 
-      <SecondaryButton
-        title="Log Out"
-        icon="log-out-outline"
-        variant="danger"
+      {/* Group 2: Account & App */}
+      <Text style={styles.groupLabel}>Account & App</Text>
+      <View style={styles.menuCard}>
+        <TouchableOpacity
+          onPress={openEditModal}
+          style={styles.menuRow}
+        >
+          <Ionicons
+            name="person-outline"
+            size={20}
+            color={theme.colors.textSecondary}
+          />
+          <Text style={styles.menuTitle}>Account settings</Text>
+          <Text style={styles.menuRightValue}>@{activeUser.username}</Text>
+          <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
+        </TouchableOpacity>
+
+        <View style={styles.divider} />
+
+        <TouchableOpacity
+          onPress={() => navigation.navigate('Notifications')}
+          style={styles.menuRow}
+        >
+          <Ionicons
+            name="notifications-outline"
+            size={20}
+            color={theme.colors.textSecondary}
+          />
+          <Text style={styles.menuTitle}>Notification settings</Text>
+          <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
+        </TouchableOpacity>
+
+        <View style={styles.divider} />
+
+        <TouchableOpacity
+          onPress={() => navigation.navigate('Settings')}
+          style={styles.menuRow}
+        >
+          <Ionicons
+            name="color-palette-outline"
+            size={20}
+            color={theme.colors.textSecondary}
+          />
+          <Text style={styles.menuTitle}>Theme settings</Text>
+          <Text style={styles.menuRightValue}>
+            {themePreference === 'system'
+              ? 'System'
+              : isDark
+              ? 'Dark'
+              : 'Warm Light'}
+          </Text>
+          <Ionicons name="chevron-forward" size={18} color={theme.colors.textMuted} />
+        </TouchableOpacity>
+      </View>
+
+      <TouchableOpacity
+        activeOpacity={0.85}
         onPress={() => setLogoutModalVisible(true)}
         testID="profile-logout-btn"
-      />
+        accessibilityRole="button"
+        style={styles.logoutBtn}
+      >
+        <Ionicons
+          name="log-out-outline"
+          size={18}
+          color={theme.colors.danger}
+        />
+        <Text style={styles.logoutBtnText}>Log Out</Text>
+      </TouchableOpacity>
 
       {/* Edit Profile Modal */}
       <Modal
@@ -248,11 +336,11 @@ export const ProfileScreen: React.FC = () => {
         <TouchableWithoutFeedback onPress={() => setEditVisible(false)}>
           <View style={styles.modalBackdrop}>
             <TouchableWithoutFeedback>
-              <View style={[styles.modalCard, shadows.floating]}>
+              <View style={[styles.modalCard, theme.shadows.floating]}>
                 <Text style={styles.modalTitle}>Edit Profile</Text>
 
                 <View style={styles.paletteRow}>
-                  {colors.crewPalette.slice(0, 6).map((c) => (
+                  {theme.colors.crewPalette.slice(0, 6).map((c) => (
                     <TouchableOpacity
                       key={c}
                       onPress={() => setAvatarColor(c)}
@@ -308,6 +396,32 @@ export const ProfileScreen: React.FC = () => {
                   error={editErrors.api}
                 />
 
+                <Text style={styles.precisionLabel}>Location Sharing Precision</Text>
+                <View style={styles.precisionRow}>
+                  {(['PRECISE', 'APPROXIMATE'] as SharingPrecision[]).map((mode) => {
+                    const selected = sharingPrecision === mode;
+                    return (
+                      <TouchableOpacity
+                        key={mode}
+                        onPress={() => setSharingPrecision(mode)}
+                        style={[
+                          styles.precisionChip,
+                          selected && styles.precisionChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.precisionChipText,
+                            selected && styles.precisionChipTextActive,
+                          ]}
+                        >
+                          {mode === 'PRECISE' ? 'Precise GPS' : 'Approximate (~1 km)'}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
                 <View style={styles.modalActions}>
                   <SecondaryButton
                     title="Cancel"
@@ -341,150 +455,201 @@ export const ProfileScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: spacing.md,
-  },
-  screenTitle: {
-    ...typography.h1,
-  },
-  profileCard: {
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.lg,
-    alignItems: 'center',
-    marginBottom: spacing.md,
-  },
-  fullName: {
-    ...typography.h1,
-    fontSize: 22,
-    marginTop: spacing.md,
-  },
-  username: {
-    color: colors.accentSecondary,
-    fontSize: 14,
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  email: {
-    ...typography.caption,
-    marginTop: 4,
-  },
-  bio: {
-    ...typography.body,
-    fontSize: 13,
-    textAlign: 'center',
-    marginTop: spacing.sm + 2,
-    maxWidth: 320,
-  },
-  editBtn: {
-    marginTop: spacing.md + 2,
-    minWidth: 160,
-    minHeight: 42,
-  },
-  visibilityCard: {
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-  },
-  visHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginBottom: 4,
-  },
-  visTitle: {
-    ...typography.h3,
-    fontSize: 15,
-  },
-  visText: {
-    ...typography.caption,
-    lineHeight: 18,
-  },
-  menuCard: {
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    paddingHorizontal: spacing.md,
-    marginBottom: spacing.lg,
-  },
-  menuRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingVertical: spacing.md,
-  },
-  menuIconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  menuTextWrap: {
-    flex: 1,
-  },
-  menuTitle: {
-    color: colors.textPrimary,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  menuSub: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: colors.divider,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: colors.backgroundOverlay,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: spacing.lg,
-  },
-  modalCard: {
-    width: '100%',
-    maxWidth: 420,
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.lg,
-  },
-  modalTitle: {
-    ...typography.h2,
-    marginBottom: spacing.md,
-  },
-  paletteRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    marginBottom: spacing.md,
-  },
-  swatch: {
-    width: 26,
-    height: 26,
-    borderRadius: radius.full,
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
-  swatchActive: {
-    borderColor: colors.textPrimary,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    gap: spacing.sm + 4,
-    marginTop: spacing.xs,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: spacing.md,
+    },
+    headerSettingsBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: radius.full,
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    screenTitle: {
+      ...theme.typography.h1,
+    },
+    identityBlock: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+      paddingTop: spacing.xs,
+      paddingBottom: spacing.md,
+    },
+    identityMeta: {
+      flex: 1,
+      gap: 2,
+    },
+    fullName: {
+      ...theme.typography.h2,
+      fontSize: 20,
+    },
+    email: {
+      ...theme.typography.body,
+      color: theme.colors.textSecondary,
+    },
+    identityStatusRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 6,
+      marginTop: 4,
+    },
+    liveDot: {
+      width: 8,
+      height: 8,
+      borderRadius: radius.full,
+    },
+    liveRoomPillText: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      fontWeight: '600',
+    },
+    inlineEditChip: {
+      marginLeft: 'auto',
+      paddingHorizontal: spacing.sm + 2,
+      paddingVertical: 4,
+      borderRadius: radius.full,
+      backgroundColor: theme.colors.secondarySurface,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+    },
+    inlineEditChipText: {
+      ...theme.typography.labelMd,
+      color: theme.colors.textPrimary,
+    },
+    bio: {
+      ...theme.typography.body,
+      color: theme.colors.textSecondary,
+      marginBottom: spacing.md,
+    },
+    groupLabel: {
+      ...theme.typography.labelLg,
+      color: theme.colors.textSecondary,
+      marginTop: spacing.sm,
+      marginBottom: spacing.sm,
+      marginLeft: 2,
+    },
+    menuCard: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      paddingHorizontal: spacing.md,
+      marginBottom: spacing.lg,
+    },
+    menuRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.gutterMd,
+      paddingVertical: spacing.md,
+    },
+    menuTitle: {
+      ...theme.typography.h3,
+      flex: 1,
+    },
+    menuRightValue: {
+      ...theme.typography.body,
+      color: theme.colors.textSecondary,
+      fontVariant: ['tabular-nums'],
+    },
+    logoutBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.sm,
+      height: 48,
+      borderRadius: radius.md,
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      marginTop: spacing.xs,
+    },
+    logoutBtnText: {
+      ...theme.typography.labelLg,
+      color: theme.colors.danger,
+    },
+    divider: {
+      height: 1,
+      backgroundColor: theme.colors.divider,
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: theme.colors.backgroundOverlay,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: spacing.lg,
+    },
+    modalCard: {
+      width: '100%',
+      maxWidth: 420,
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.xl,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      padding: spacing.lg,
+    },
+    modalTitle: {
+      ...theme.typography.h2,
+      marginBottom: spacing.md,
+    },
+    paletteRow: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+      marginBottom: spacing.md,
+    },
+    swatch: {
+      width: 26,
+      height: 26,
+      borderRadius: radius.full,
+      borderWidth: 2,
+      borderColor: 'transparent',
+    },
+    swatchActive: {
+      borderColor: theme.colors.textPrimary,
+    },
+    precisionLabel: {
+      color: theme.colors.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+      marginBottom: spacing.xs,
+    },
+    precisionRow: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+      marginBottom: spacing.md,
+    },
+    precisionChip: {
+      flex: 1,
+      alignItems: 'center',
+      paddingVertical: 10,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      backgroundColor: theme.colors.backgroundSecondary,
+    },
+    precisionChipActive: {
+      borderColor: theme.colors.accentPrimary,
+      backgroundColor: theme.colors.accentPrimary,
+    },
+    precisionChipText: {
+      color: theme.colors.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    precisionChipTextActive: {
+      color: theme.colors.onPrimary,
+    },
+    modalActions: {
+      flexDirection: 'row',
+      gap: spacing.sm + 4,
+      marginTop: spacing.xs,
+    },
+  });

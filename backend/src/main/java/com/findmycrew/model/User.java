@@ -53,6 +53,15 @@ public class User {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Column(name = "last_active_at")
+    private Instant lastActiveAt;
+
+    @Column(name = "terms_accepted_at")
+    private Instant termsAcceptedAt;
+
+    @Column(name = "sharing_precision", nullable = false, length = 16)
+    private String sharingPrecision = "PRECISE";
+
     @PrePersist
     protected void onCreate() {
         Instant now = Instant.now();
@@ -60,6 +69,9 @@ public class User {
         this.updatedAt = now;
         if (this.avatarColor == null || this.avatarColor.isBlank()) {
             this.avatarColor = "#789579";
+        }
+        if (this.sharingPrecision == null || this.sharingPrecision.isBlank()) {
+            this.sharingPrecision = "PRECISE";
         }
     }
 
@@ -146,5 +158,29 @@ public class User {
 
     public void setUpdatedAt(Instant updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    public Instant getLastActiveAt() {
+        return lastActiveAt;
+    }
+
+    public void setLastActiveAt(Instant lastActiveAt) {
+        this.lastActiveAt = lastActiveAt;
+    }
+
+    public Instant getTermsAcceptedAt() {
+        return termsAcceptedAt;
+    }
+
+    public void setTermsAcceptedAt(Instant termsAcceptedAt) {
+        this.termsAcceptedAt = termsAcceptedAt;
+    }
+
+    public String getSharingPrecision() {
+        return sharingPrecision;
+    }
+
+    public void setSharingPrecision(String sharingPrecision) {
+        this.sharingPrecision = sharingPrecision;
     }
 }

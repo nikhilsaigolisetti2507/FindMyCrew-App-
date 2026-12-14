@@ -15,6 +15,8 @@ import {
   View,
 } from 'react-native';
 import { DEFAULT_MAP_CENTER } from '../../constants';
+import { AppTheme } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { InteractiveMapHandle, InteractiveMapProps } from './InteractiveMap.types';
 import { ClusterMarkerPin, MemberMarkerPin } from './MemberMarkerPin';
 import { clusterMapMarkers } from './markerClustering';
@@ -38,6 +40,8 @@ export const InteractiveMapCanvas = forwardRef<
     },
     ref
   ) => {
+    const { theme } = useTheme();
+    const styles = useMemo(() => createStyles(theme), [theme]);
     const [size, setSize] = useState({ width: 380, height: 480 });
     const [center, setCenter] = useState({
       latitude: currentUserLocation?.latitude ?? DEFAULT_MAP_CENTER.latitude,
@@ -292,104 +296,113 @@ export const InteractiveMapCanvas = forwardRef<
 
 InteractiveMapCanvas.displayName = 'InteractiveMapCanvas';
 
-const styles = StyleSheet.create({
-  canvas: {
-    flex: 1,
-    backgroundColor: '#F3F1EA',
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  waterBay: {
-    position: 'absolute',
-    top: -40,
-    right: -60,
-    width: '48%',
-    height: '62%',
-    backgroundColor: '#DCE7E4',
-    borderBottomLeftRadius: 160,
-    borderWidth: 1,
-    borderColor: 'rgba(95, 119, 114, 0.14)',
-  },
-  parkLeft: {
-    position: 'absolute',
-    top: '26%',
-    left: '6%',
-    width: 110,
-    height: 92,
-    borderRadius: 16,
-    backgroundColor: '#DCE8D9',
-  },
-  parkRight: {
-    position: 'absolute',
-    bottom: '28%',
-    right: '12%',
-    width: 120,
-    height: 86,
-    borderRadius: 16,
-    backgroundColor: '#DCE8D9',
-  },
-  roadHorizontal: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    height: 5,
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
-    borderColor: '#E4E2D8',
-  },
-  roadVertical: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    width: 5,
-    backgroundColor: '#FFFFFF',
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
-    borderColor: '#E4E2D8',
-  },
-  highwayDiagonal: {
-    position: 'absolute',
-    left: -60,
-    right: -60,
-    top: '44%',
-    height: 9,
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderBottomWidth: 1,
-    borderColor: '#E4E2D8',
-    transform: [{ rotate: '-18deg' }],
-  },
-  radarOuter: {
-    position: 'absolute',
-    width: 260,
-    height: 260,
-    borderRadius: 999,
-    borderWidth: 1.5,
-    borderColor: 'rgba(120, 149, 121, 0.24)',
-    top: '30%',
-    alignSelf: 'center',
-  },
-  radarInner: {
-    position: 'absolute',
-    width: 140,
-    height: 140,
-    borderRadius: 999,
-    borderWidth: 1.5,
-    borderColor: 'rgba(120, 149, 121, 0.34)',
-    top: '38%',
-    alignSelf: 'center',
-  },
-  areaLabel: {
-    position: 'absolute',
-    color: '#7A7C74',
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 1.4,
-  },
-  markerPosition: {
-    position: 'absolute',
-    width: 64,
-    alignItems: 'center',
-  },
-});
+const createStyles = (theme: AppTheme) => {
+  const isDark = theme.isDark;
+  const landBg = isDark ? '#151E19' : '#F3F1EA';
+  const waterBg = isDark ? '#122428' : '#DCE7E4';
+  const parkBg = isDark ? '#1B2D22' : '#DCE8D9';
+  const roadBg = isDark ? '#25352C' : '#FFFFFF';
+  const roadBorder = isDark ? '#32463A' : '#E4E2D8';
+
+  return StyleSheet.create({
+    canvas: {
+      flex: 1,
+      backgroundColor: landBg,
+      overflow: 'hidden',
+      position: 'relative',
+    },
+    waterBay: {
+      position: 'absolute',
+      top: -40,
+      right: -60,
+      width: '48%',
+      height: '62%',
+      backgroundColor: waterBg,
+      borderBottomLeftRadius: 160,
+      borderWidth: 1,
+      borderColor: isDark ? 'rgba(145, 184, 154, 0.14)' : 'rgba(95, 119, 114, 0.14)',
+    },
+    parkLeft: {
+      position: 'absolute',
+      top: '26%',
+      left: '6%',
+      width: 110,
+      height: 92,
+      borderRadius: 16,
+      backgroundColor: parkBg,
+    },
+    parkRight: {
+      position: 'absolute',
+      bottom: '28%',
+      right: '12%',
+      width: 120,
+      height: 86,
+      borderRadius: 16,
+      backgroundColor: parkBg,
+    },
+    roadHorizontal: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      height: 5,
+      backgroundColor: roadBg,
+      borderTopWidth: 1,
+      borderBottomWidth: 1,
+      borderColor: roadBorder,
+    },
+    roadVertical: {
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      width: 5,
+      backgroundColor: roadBg,
+      borderLeftWidth: 1,
+      borderRightWidth: 1,
+      borderColor: roadBorder,
+    },
+    highwayDiagonal: {
+      position: 'absolute',
+      left: -60,
+      right: -60,
+      top: '44%',
+      height: 9,
+      backgroundColor: roadBg,
+      borderTopWidth: 1,
+      borderBottomWidth: 1,
+      borderColor: roadBorder,
+      transform: [{ rotate: '-18deg' }],
+    },
+    radarOuter: {
+      position: 'absolute',
+      width: 260,
+      height: 260,
+      borderRadius: 999,
+      borderWidth: 1.5,
+      borderColor: isDark ? 'rgba(145, 184, 154, 0.22)' : 'rgba(120, 149, 121, 0.24)',
+      top: '30%',
+      alignSelf: 'center',
+    },
+    radarInner: {
+      position: 'absolute',
+      width: 140,
+      height: 140,
+      borderRadius: 999,
+      borderWidth: 1.5,
+      borderColor: isDark ? 'rgba(145, 184, 154, 0.34)' : 'rgba(120, 149, 121, 0.34)',
+      top: '38%',
+      alignSelf: 'center',
+    },
+    areaLabel: {
+      position: 'absolute',
+      color: theme.colors.textMuted,
+      fontSize: 10,
+      fontWeight: '700',
+      letterSpacing: 1.4,
+    },
+    markerPosition: {
+      position: 'absolute',
+      width: 64,
+      alignItems: 'center',
+    },
+  });
+};

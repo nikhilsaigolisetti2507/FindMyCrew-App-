@@ -57,6 +57,9 @@ public class Room {
     @Column(name = "is_active", nullable = false)
     private boolean isActive = true;
 
+    @Column(name = "require_approval", nullable = false)
+    private boolean requireApproval = false;
+
     @PrePersist
     protected void onCreate() {
         Instant now = Instant.now();
@@ -153,5 +156,13 @@ public class Room {
 
     public void setActive(boolean active) {
         isActive = active;
+    }
+
+    public boolean isRequireApproval() {
+        return requireApproval;
+    }
+
+    public void setRequireApproval(boolean requireApproval) {
+        this.requireApproval = requireApproval;
     }
 }

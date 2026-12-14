@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius, spacing } from '../../theme';
-import { useCurrentLocation, useLiveSync, useToast } from '../../hooks';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useCurrentLocation, useLiveSync, useTheme, useToast } from '../../hooks';
 import {
   backgroundLocationCoordinator,
   BROWSER_BACKGROUND_LIMITATION_NOTICE,
@@ -12,6 +12,8 @@ import { StatusBadge } from '../common/StatusBadge';
 
 export const BackgroundOfflineStatusRows: React.FC = () => {
   const { showToast } = useToast();
+  const { theme, colors } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const {
     permissionDetails,
     isNetworkConnected,
@@ -205,61 +207,62 @@ export const BackgroundOfflineStatusRows: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 4,
-    paddingVertical: spacing.md,
-  },
-  iconWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rowText: {
-    flex: 1,
-  },
-  labelLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flexWrap: 'wrap',
-  },
-  rowTitle: {
-    color: colors.textPrimary,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  rowDesc: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    lineHeight: 17,
-    marginTop: 3,
-  },
-  actionChips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xs + 2,
-    marginTop: spacing.xs + 2,
-  },
-  actionChip: {
-    backgroundColor: colors.accentSoft,
-    borderWidth: 1,
-    borderColor: colors.accentPrimary,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: 5,
-  },
-  actionChipText: {
-    color: colors.accentSecondary,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  divider: {
-    height: 1,
-    backgroundColor: colors.divider,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm + 4,
+      paddingVertical: spacing.md,
+    },
+    iconWrap: {
+      width: 40,
+      height: 40,
+      borderRadius: radius.md,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    rowText: {
+      flex: 1,
+    },
+    labelLine: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      flexWrap: 'wrap',
+    },
+    rowTitle: {
+      color: theme.colors.textPrimary,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    rowDesc: {
+      color: theme.colors.textSecondary,
+      fontSize: 12,
+      lineHeight: 17,
+      marginTop: 3,
+    },
+    actionChips: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: spacing.xs + 2,
+      marginTop: spacing.xs + 2,
+    },
+    actionChip: {
+      backgroundColor: theme.colors.accentSoft,
+      borderWidth: 1,
+      borderColor: theme.colors.accentPrimary,
+      borderRadius: radius.full,
+      paddingHorizontal: spacing.sm + 2,
+      paddingVertical: 5,
+    },
+    actionChipText: {
+      color: theme.colors.accentSecondary,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    divider: {
+      height: 1,
+      backgroundColor: theme.colors.divider,
+    },
+  });

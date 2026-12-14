@@ -15,7 +15,8 @@ import MapView, {
   PROVIDER_GOOGLE,
   Region,
 } from 'react-native-maps';
-import { LIGHT_MAP_STYLE } from '../../theme';
+import { DARK_MAP_STYLE, LIGHT_MAP_STYLE } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { DEFAULT_MAP_CENTER } from '../../constants';
 import {
   AppMapType,
@@ -36,10 +37,11 @@ import { clusterMapMarkers, longitudeDeltaToZoom } from './markerClustering';
 const GeoAnchoredMemberMarker: React.FC<{
   item: MapMarkerItem;
   isSelected: boolean;
+  isDark: boolean;
   onPress: () => void;
-}> = ({ item, isSelected, onPress }) => {
+}> = ({ item, isSelected, isDark, onPress }) => {
   const [tracksViewChanges, setTracksViewChanges] = useState(true);
-  const appearanceSig = `${isSelected}:${item.member.locationStatus}:${item.member.isSharingLocation}:${item.member.markerColor}:${item.member.user.profileImageUrl ?? ''}:${item.member.user.fullName}`;
+  const appearanceSig = `${isDark}:${isSelected}:${item.member.locationStatus}:${item.member.isSharingLocation}:${item.member.markerColor}:${item.member.user.profileImageUrl ?? ''}:${item.member.user.fullName}`;
 
   useEffect(() => {
     setTracksViewChanges(true);
@@ -103,6 +105,7 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
     },
     ref
   ) => {
+    const { theme } = useTheme();
     const mapRef = useRef<MapView>(null);
     const fallbackRef = useRef<InteractiveMapHandle>(null);
     const autoFitStateRef = useRef<string | null>(null);
@@ -320,9 +323,13 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
           }}
           onRegionChangeComplete={(r) => setRegion(r)}
           customMapStyle={
-            resolvedMapType === MAP_TYPES.STANDARD ? LIGHT_MAP_STYLE : undefined
+            resolvedMapType === MAP_TYPES.STANDARD
+              ? theme.isDark
+                ? DARK_MAP_STYLE
+                : LIGHT_MAP_STYLE
+              : undefined
           }
-          userInterfaceStyle="light"
+          userInterfaceStyle={theme.isDark ? 'dark' : 'light'}
           showsUserLocation={false}
           showsMyLocationButton={false}
           showsCompass={false}
@@ -340,7 +347,7 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
               strokeColor={
                 resolvedMapType === MAP_TYPES.SATELLITE
                   ? 'rgba(255, 255, 255, 0.85)'
-                  : 'rgba(120, 149, 121, 0.65)'
+                  : 'rgba(120, 149, 121, 0.72)'
               }
               fillColor="rgba(120, 149, 121, 0.22)"
             />
@@ -384,6 +391,7 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
                 key={item.member.userId}
                 item={item}
                 isSelected={selectedUserId === item.member.userId}
+                isDark={theme.isDark}
                 onPress={() => onSelectMember(item.member.userId)}
               />
             );

@@ -1,6 +1,7 @@
 /**
- * Custom Google Maps warm light cream styling aligned with FindMyCrew's palette.
- * Applied on Android/iOS via `customMapStyle` when Google Maps provider is active.
+ * Custom Google Maps styling aligned with FindMyCrew's light & dark palettes.
+ * Applied ONLY when Normal/Standard map view is selected; Satellite view never applies custom styling
+ * so satellite imagery remains crisp and untouched in both light and dark modes.
  */
 export const LIGHT_MAP_STYLE = [
   { elementType: 'geometry', stylers: [{ color: '#F3F1EA' }] },
@@ -64,4 +65,64 @@ export const LIGHT_MAP_STYLE = [
   },
 ];
 
-export const DARK_MAP_STYLE = LIGHT_MAP_STYLE;
+export const DARK_MAP_STYLE = [
+  { elementType: 'geometry', stylers: [{ color: '#131C18' }] },
+  { elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#AAB7AD' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#101714' }] },
+  {
+    featureType: 'administrative',
+    elementType: 'geometry',
+    stylers: [{ color: '#344139' }],
+  },
+  {
+    featureType: 'administrative.neighborhood',
+    elementType: 'labels.text.fill',
+    stylers: [{ color: '#B4D0B9' }],
+  },
+  {
+    featureType: 'poi.park',
+    elementType: 'geometry',
+    stylers: [{ color: '#1B2B22' }],
+  },
+  {
+    featureType: 'poi.park',
+    elementType: 'labels.text.fill',
+    stylers: [{ color: '#91B89A' }],
+  },
+  {
+    featureType: 'road',
+    elementType: 'geometry.fill',
+    stylers: [{ color: '#223028' }],
+  },
+  {
+    featureType: 'road',
+    elementType: 'geometry.stroke',
+    stylers: [{ color: '#18221D' }],
+  },
+  {
+    featureType: 'road.highway',
+    elementType: 'geometry.fill',
+    stylers: [{ color: '#2B3E33' }],
+  },
+  {
+    featureType: 'road.highway',
+    elementType: 'geometry.stroke',
+    stylers: [{ color: '#344139' }],
+  },
+  {
+    featureType: 'transit',
+    elementType: 'geometry',
+    stylers: [{ color: '#1A2620' }],
+  },
+  {
+    featureType: 'water',
+    elementType: 'geometry',
+    stylers: [{ color: '#0E1B1C' }],
+  },
+  {
+    featureType: 'water',
+    elementType: 'labels.text.fill',
+    stylers: [{ color: '#7D9E99' }],
+  },
+];

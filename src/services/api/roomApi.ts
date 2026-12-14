@@ -2,6 +2,7 @@ import { APP_INFO } from '../../constants';
 import {
   CreateRoomRequest,
   Room,
+  RoomActivityEvent,
   RoomDetailsResponse,
   RoomIconName,
   RoomInvitation,
@@ -20,6 +21,8 @@ export interface BackendRoomMemberDto {
   markerColor: string;
   joinedAt: string;
   locationShared?: boolean;
+  online?: boolean;
+  lastActiveAt?: string | null;
 }
 
 export interface BackendRoomInvitationDto {
@@ -43,9 +46,11 @@ interface BackendRoomDetailsDto {
   room: Room;
   members: BackendRoomMemberDto[];
   invitations: BackendRoomInvitationDto[];
+  membershipOutcome?: 'JOINED' | 'PENDING_APPROVAL';
 }
 
 export function mapRoomMemberDto(dto: BackendRoomMemberDto): RoomMember {
+  const fallbackOnline = typeof dto.online === 'boolean' ? dto.online : false;
   return {
     id: dto.id,
     roomId: dto.roomId,
@@ -54,11 +59,13 @@ export function mapRoomMemberDto(dto: BackendRoomMemberDto): RoomMember {
     role: dto.role,
     membershipStatus: dto.membershipStatus,
     joinedAt: dto.joinedAt,
-    presenceStatus: 'SHARING_DISABLED',
+    presenceStatus: fallbackOnline ? 'ONLINE' : 'SHARING_DISABLED',
     isSharingLocation: false,
     locationShared: dto.locationShared ?? true,
+    online: dto.online,
+    lastActiveAt: dto.lastActiveAt ?? null,
     markerColor: dto.markerColor || '#789579',
-    lastSeenAt: dto.joinedAt,
+    lastSeenAt: dto.lastActiveAt || dto.joinedAt,
   };
 }
 
@@ -78,6 +85,7 @@ export function mapRoomDetailsDto(
     room: dto.room,
     members: (dto.members ?? []).map(mapRoomMemberDto),
     invitations: (dto.invitations ?? []).map(mapRoomInvitationDto),
+    membershipOutcome: dto.membershipOutcome ?? 'JOINED',
   };
 }
 
@@ -98,7 +106,29 @@ export const roomApiService = {
         description: payload.description?.trim() ?? '',
         iconName: payload.iconName,
         accentColor: payload.accentColor,
+        requireApproval: Boolean(payload.requireApproval),
       },
+    });
+  },
+
+  async getRecentActivity(limit = 20): Promise<RoomActivityEvent[]> {
+    return apiRequest<RoomActivityEvent[]>(
+      `/rooms/activity?limit=${encodeURIComponent(String(limit))}`,
+      {
+        method: 'GET',
+        authenticated: true,
+      }
+    );
+  },
+
+  async updateRoomPrivacy(
+    roomId: string,
+    requireApproval: boolean
+  ): Promise<Room> {
+    return apiRequest<Room>(`/rooms/${roomId}/privacy`, {
+      method: 'PATCH',
+      authenticated: true,
+      body: { requireApproval },
     });
   },
 

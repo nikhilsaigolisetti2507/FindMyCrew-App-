@@ -79,6 +79,12 @@ public class UserService {
                 request.profileImageUrl().isBlank() ? null : request.profileImageUrl().trim()
             );
         }
+        if (request.sharingPrecision() != null && !request.sharingPrecision().isBlank()) {
+            String normalizedPrecision = request.sharingPrecision().trim().toUpperCase();
+            if ("PRECISE".equals(normalizedPrecision) || "APPROXIMATE".equals(normalizedPrecision)) {
+                user.setSharingPrecision(normalizedPrecision);
+            }
+        }
 
         User updated = userRepository.save(user);
         return UserDto.from(updated);

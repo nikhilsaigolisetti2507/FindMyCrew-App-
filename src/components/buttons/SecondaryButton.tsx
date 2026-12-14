@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -8,7 +8,8 @@ import {
   ViewStyle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius, spacing, typography } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 
 interface SecondaryButtonProps {
   title: string;
@@ -31,25 +32,27 @@ export const SecondaryButton: React.FC<SecondaryButtonProps> = ({
   style,
   testID,
 }) => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const isDisabled = disabled || loading;
 
   const palette =
     variant === 'danger'
       ? {
-          bg: colors.dangerSoft,
-          border: '#E5BEBE',
-          text: colors.onDangerSoft,
+          bg: theme.colors.dangerSoft,
+          border: theme.colors.dangerBorder,
+          text: theme.colors.danger,
         }
       : variant === 'outline'
       ? {
-          bg: colors.backgroundSecondary,
-          border: colors.borderStrong,
-          text: colors.accentSecondary,
+          bg: theme.colors.backgroundCard,
+          border: theme.colors.borderSubtle,
+          text: theme.colors.textPrimary,
         }
       : {
-          bg: colors.backgroundElevated,
-          border: colors.borderSubtle,
-          text: colors.textPrimary,
+          bg: theme.colors.secondarySurface,
+          border: theme.colors.secondarySurface,
+          text: theme.colors.onSecondary,
         };
 
   return (
@@ -88,27 +91,28 @@ export const SecondaryButton: React.FC<SecondaryButtonProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
-  button: {
-    minHeight: 50,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  content: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-  },
-  text: {
-    ...typography.button,
-    fontSize: 15,
-  },
-  disabled: {
-    opacity: 0.55,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    button: {
+      minHeight: 50,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    content: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.sm,
+    },
+    text: {
+      ...theme.typography.button,
+      fontSize: 15,
+    },
+    disabled: {
+      opacity: 0.55,
+    },
+  });

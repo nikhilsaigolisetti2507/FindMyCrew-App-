@@ -8,6 +8,7 @@ import com.findmycrew.model.MembershipStatus;
 import com.findmycrew.model.Room;
 import com.findmycrew.model.RoomMember;
 import com.findmycrew.model.RoomRole;
+import com.findmycrew.repository.RoomChatReadStateRepository;
 import com.findmycrew.repository.RoomMemberRepository;
 import com.findmycrew.repository.RoomRepository;
 import java.util.List;
@@ -24,17 +25,20 @@ public class MemberService {
 
     private final RoomMemberRepository roomMemberRepository;
     private final RoomRepository roomRepository;
+    private final RoomChatReadStateRepository roomChatReadStateRepository;
     private final RoomService roomService;
     private final NotificationService notificationService;
 
     public MemberService(
         RoomMemberRepository roomMemberRepository,
         RoomRepository roomRepository,
+        RoomChatReadStateRepository roomChatReadStateRepository,
         RoomService roomService,
         NotificationService notificationService
     ) {
         this.roomMemberRepository = roomMemberRepository;
         this.roomRepository = roomRepository;
+        this.roomChatReadStateRepository = roomChatReadStateRepository;
         this.roomService = roomService;
         this.notificationService = notificationService;
     }
@@ -44,10 +48,9 @@ public class MemberService {
         roomService.requireActiveRoom(roomId);
         roomService.requireActiveMembership(roomId, requesterId);
 
-        return roomMemberRepository.findAllByRoomIdAndStatusWithUser(roomId, MembershipStatus.ACTIVE)
-            .stream()
-            .map(RoomMemberDto::from)
-            .toList();
+        List<RoomMember> activeMembers = roomMemberRepository
+            .findAllByRoomIdAndStatusWithUser(roomId, MembershipStatus.ACTIVE);
+        return roomService.enrichMembersWithPresence(activeMembers, requesterId);
     }
 
     @Transactional
@@ -86,8 +89,12 @@ public class MemberService {
             }
         }
 
+        var removedUser = target.getUser();
+        var adminUser = adminRequester.getUser();
         roomMemberRepository.delete(target);
-        notificationService.notifyMemberRemoved(room, target.getUser(), adminRequester.getUser());
+        roomMemberRepository.flush();
+        roomChatReadStateRepository.deleteByRoomIdAndUserId(roomId, targetUserId);
+        notificationService.notifyMemberRemoved(room, removedUser, adminUser);
         log.info("Removed member userId={} from roomId={} by adminId={}", targetUserId, roomId, requesterId);
     }
 

@@ -95,12 +95,23 @@ public class AuthService {
             throw new ConflictException("This username is already taken.");
         }
 
+        if (Boolean.FALSE.equals(request.termsAccepted())) {
+            throw new BadRequestException(
+                "TERMS_REQUIRED",
+                "Please agree to the Terms of Service and Privacy Policy to continue."
+            );
+        }
+
         User user = new User();
         user.setFullName(request.fullName().trim());
         user.setUsername(normalizedUsername);
         user.setEmail(normalizedEmail);
         user.setPasswordHash(passwordEncoder.encode(request.password()));
         user.setProfileImage(request.profileImageUrl());
+        user.setLastActiveAt(Instant.now());
+        if (Boolean.TRUE.equals(request.termsAccepted())) {
+            user.setTermsAcceptedAt(Instant.now());
+        }
         if (request.avatarColor() != null && !request.avatarColor().isBlank()) {
             user.setAvatarColor(request.avatarColor());
         }
@@ -133,6 +144,8 @@ public class AuthService {
         authenticationManager.authenticate(
             new UsernamePasswordAuthenticationToken(normalizedEmail, request.password())
         );
+        user.setLastActiveAt(Instant.now());
+        userRepository.save(user);
 
         JwtService.TokenResult tokenResult = jwtService.generateToken(user);
         TokenSessionService.RefreshIssueResult refreshResult = tokenSessionService.issueRefreshToken(user);
@@ -179,6 +192,8 @@ public class AuthService {
         authenticationManager.authenticate(
             new UsernamePasswordAuthenticationToken(normalizedEmail, demoProperties.getPassword())
         );
+        demoUser.setLastActiveAt(Instant.now());
+        userRepository.save(demoUser);
 
         JwtService.TokenResult tokenResult = jwtService.generateToken(demoUser);
         TokenSessionService.RefreshIssueResult refreshResult = tokenSessionService.issueRefreshToken(demoUser);

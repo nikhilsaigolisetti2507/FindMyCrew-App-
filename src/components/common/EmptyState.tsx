@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius, spacing, typography } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { PrimaryButton, SecondaryButton } from '../buttons';
 
 interface EmptyStateProps {
@@ -23,6 +24,9 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   secondaryActionLabel,
   onSecondaryAction,
 }) => {
+  const { theme, colors } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+
   return (
     <View style={styles.container}>
       <View style={styles.iconWrap}>
@@ -49,40 +53,41 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
-  container: {
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.xl,
-    alignItems: 'center',
-  },
-  iconWrap: {
-    width: 60,
-    height: 60,
-    borderRadius: radius.full,
-    backgroundColor: colors.accentSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.md,
-  },
-  title: {
-    ...typography.h3,
-    textAlign: 'center',
-    marginBottom: spacing.xs + 2,
-  },
-  description: {
-    ...typography.body,
-    fontSize: 14,
-    textAlign: 'center',
-  },
-  button: {
-    marginTop: spacing.md + 4,
-    minWidth: 180,
-  },
-  secondaryButton: {
-    marginTop: spacing.sm + 2,
-    minWidth: 180,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    container: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      padding: spacing.xl,
+      alignItems: 'center',
+    },
+    iconWrap: {
+      width: 60,
+      height: 60,
+      borderRadius: radius.full,
+      backgroundColor: theme.colors.accentSoft,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: spacing.md,
+    },
+    title: {
+      ...theme.typography.h3,
+      textAlign: 'center',
+      marginBottom: spacing.xs + 2,
+    },
+    description: {
+      ...theme.typography.body,
+      fontSize: 14,
+      textAlign: 'center',
+    },
+    button: {
+      marginTop: spacing.md + 4,
+      minWidth: 180,
+    },
+    secondaryButton: {
+      marginTop: spacing.sm + 2,
+      minWidth: 180,
+    },
+  });

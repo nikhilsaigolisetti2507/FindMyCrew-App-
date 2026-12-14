@@ -25,6 +25,58 @@ public record MemberLocationDto(
     Instant deviceTimestamp,
     Instant serverReceivedAt,
     long updateSequence,
-    boolean buffered
+    boolean buffered,
+    Integer batteryLevel,
+    String placeLabel
 ) {
+
+    public MemberLocationDto(
+        String userId,
+        String fullName,
+        String username,
+        String avatarColor,
+        String avatarInitials,
+        String profileImageUrl,
+        String markerColor,
+        boolean sharingEnabled,
+        MemberLocationStatus status,
+        boolean online,
+        Double latitude,
+        Double longitude,
+        Double accuracy,
+        LocationQuality quality,
+        Double altitude,
+        Double speed,
+        Double heading,
+        Instant deviceTimestamp,
+        Instant serverReceivedAt,
+        long updateSequence,
+        boolean buffered
+    ) {
+        this(
+            userId,
+            fullName,
+            username,
+            avatarColor,
+            avatarInitials,
+            profileImageUrl,
+            markerColor,
+            sharingEnabled,
+            status,
+            online,
+            latitude,
+            longitude,
+            accuracy,
+            quality,
+            altitude,
+            speed,
+            heading,
+            deviceTimestamp,
+            serverReceivedAt,
+            updateSequence,
+            buffered,
+            null,
+            null
+        );
+    }
 }

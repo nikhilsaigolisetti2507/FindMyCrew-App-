@@ -7,10 +7,12 @@ CREATE TABLE IF NOT EXISTS users (
     username        VARCHAR(32)  NOT NULL,
     email           VARCHAR(255) NOT NULL,
     password        VARCHAR(255) NOT NULL,
-    profile_image   TEXT,
-    avatar_color    VARCHAR(16)  NOT NULL DEFAULT '#789579',
-    bio             VARCHAR(240),
-    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    profile_image     TEXT,
+    avatar_color      VARCHAR(16)  NOT NULL DEFAULT '#789579',
+    bio               VARCHAR(240),
+    terms_accepted_at TIMESTAMPTZ,
+    sharing_precision VARCHAR(16)  NOT NULL DEFAULT 'PRECISE',
+    created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_users_username UNIQUE (username),
     CONSTRAINT uq_users_email UNIQUE (email)
@@ -40,9 +42,10 @@ CREATE TABLE IF NOT EXISTS rooms (
     accent_color    VARCHAR(16)  NOT NULL DEFAULT '#789579',
     invite_code     VARCHAR(16)  NOT NULL,
     created_by      UUID         NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
+    require_approval BOOLEAN      NOT NULL DEFAULT FALSE,
     CONSTRAINT uq_rooms_invite_code UNIQUE (invite_code)
 );
 
@@ -56,7 +59,7 @@ CREATE TABLE IF NOT EXISTS room_members (
     role                VARCHAR(16)  NOT NULL CHECK (role IN ('ADMIN', 'MEMBER')),
     marker_color        VARCHAR(16)  NOT NULL DEFAULT '#789579',
     joined_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    membership_status   VARCHAR(16)  NOT NULL DEFAULT 'ACTIVE' CHECK (membership_status IN ('ACTIVE', 'LEFT', 'REMOVED')),
+    membership_status   VARCHAR(16)  NOT NULL DEFAULT 'ACTIVE' CHECK (membership_status IN ('ACTIVE', 'PENDING', 'LEFT', 'REMOVED')),
     CONSTRAINT uq_room_members_room_user UNIQUE (room_id, user_id)
 );
 
@@ -144,13 +147,58 @@ CREATE TABLE IF NOT EXISTS notification_preferences (
 );
 
 CREATE TABLE IF NOT EXISTS user_notifications (
+    id                    UUID PRIMARY KEY,
+    user_id               UUID         NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    room_id               UUID         REFERENCES rooms (id) ON DELETE CASCADE,
+    actor_user_id         UUID         REFERENCES users (id) ON DELETE SET NULL,
+    event_type            VARCHAR(48)  NOT NULL,
+    title                 VARCHAR(160) NOT NULL,
+    message               VARCHAR(400) NOT NULL,
+    is_read               BOOLEAN      NOT NULL DEFAULT FALSE,
+    related_invitation_id UUID,
+    related_user_id       UUID,
+    action_status         VARCHAR(24),
+    created_at            TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+-- Phase 9: Room-Based Group Chat & Read States (see V6__phase9_room_group_chat.sql & V7__stitch_redesign_features.sql)
+CREATE SEQUENCE IF NOT EXISTS seq_room_messages START WITH 1 INCREMENT BY 1;
+
+CREATE TABLE IF NOT EXISTS room_messages (
+    id                UUID PRIMARY KEY,
+    room_id           UUID          NOT NULL REFERENCES rooms (id) ON DELETE CASCADE,
+    sender_id         UUID          NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    message_seq       BIGINT        NOT NULL,
+    message_type      VARCHAR(24)   NOT NULL DEFAULT 'TEXT',
+    content           VARCHAR(2000) NOT NULL,
+    client_message_id VARCHAR(64),
+    media_url         TEXT,
+    latitude          DOUBLE PRECISION,
+    longitude         DOUBLE PRECISION,
+    location_accuracy DOUBLE PRECISION,
+    place_label       VARCHAR(160),
+    created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS room_activity_events (
     id              UUID PRIMARY KEY,
-    user_id         UUID         NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    room_id         UUID         REFERENCES rooms (id) ON DELETE CASCADE,
+    room_id         UUID         NOT NULL REFERENCES rooms (id) ON DELETE CASCADE,
     actor_user_id   UUID         REFERENCES users (id) ON DELETE SET NULL,
     event_type      VARCHAR(48)  NOT NULL,
     title           VARCHAR(160) NOT NULL,
-    message         VARCHAR(400) NOT NULL,
-    is_read         BOOLEAN      NOT NULL DEFAULT FALSE,
+    subtitle        VARCHAR(240),
+    place_label     VARCHAR(160),
+    accuracy_meters DOUBLE PRECISION,
     created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS room_chat_read_states (
+    id                   UUID PRIMARY KEY,
+    room_id              UUID        NOT NULL REFERENCES rooms (id) ON DELETE CASCADE,
+    user_id              UUID        NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    last_read_seq        BIGINT      NOT NULL DEFAULT 0,
+    last_read_message_id UUID        REFERENCES room_messages (id) ON DELETE SET NULL,
+    last_read_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_rcrs_room_user UNIQUE (room_id, user_id)
 );

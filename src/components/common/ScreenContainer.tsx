@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -10,7 +10,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { colors, spacing } from '../../theme';
+import { AppTheme, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 
 interface ScreenContainerProps {
   children: React.ReactNode;
@@ -31,6 +32,9 @@ export const ScreenContainer: React.FC<ScreenContainerProps> = ({
   edges = ['top', 'left', 'right'],
   refreshControl,
 }) => {
+  const { theme, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+
   const inner = scrollable ? (
     <ScrollView
       showsVerticalScrollIndicator={false}
@@ -52,7 +56,7 @@ export const ScreenContainer: React.FC<ScreenContainerProps> = ({
 
   return (
     <SafeAreaView edges={edges} style={[styles.root, style]}>
-      <StatusBar style="dark" />
+      <StatusBar style={isDark ? 'light' : 'dark'} />
       <KeyboardAvoidingView
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -64,24 +68,25 @@ export const ScreenContainer: React.FC<ScreenContainerProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: colors.backgroundPrimary,
-  },
-  flex: {
-    flex: 1,
-  },
-  padded: {
-    paddingHorizontal: spacing.md + 4,
-  },
-  scrollContent: {
-    flexGrow: 1,
-    paddingBottom: spacing.xl,
-  },
-  responsiveColumn: {
-    width: '100%',
-    maxWidth: 640,
-    alignSelf: 'center',
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: theme.colors.backgroundPrimary,
+    },
+    flex: {
+      flex: 1,
+    },
+    padded: {
+      paddingHorizontal: spacing.pageMargin,
+    },
+    scrollContent: {
+      flexGrow: 1,
+      paddingBottom: spacing.xl,
+    },
+    responsiveColumn: {
+      width: '100%',
+      maxWidth: 390,
+      alignSelf: 'center',
+    },
+  });

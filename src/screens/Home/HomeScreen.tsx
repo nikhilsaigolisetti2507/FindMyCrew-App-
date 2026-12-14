@@ -1,534 +1,667 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   RefreshControl,
-  ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TouchableOpacity,
-  TouchableWithoutFeedback,
   View,
 } from 'react-native';
 import { CompositeNavigationProp, useNavigation } from '@react-navigation/native';
 import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import {
-  ActionCard,
   Avatar,
-  BrandLogo,
   EmptyState,
   MockBanner,
-  RoomCard,
   ScreenContainer,
   SecondaryButton,
-  StatCard,
   StatusBadge,
 } from '../../components';
-import { colors, radius, shadows, spacing, typography } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { MainTabParamList, RootStackParamList } from '../../types';
-import { useAuth, useCrew } from '../../hooks';
+import {
+  useAuth,
+  useCrew,
+  useCurrentLocation,
+  useLiveSync,
+  useToast,
+} from '../../hooks';
 import { getApiErrorBannerTitle } from '../../services';
 import { MOCK_CURRENT_USER } from '../../mock';
-import { formatRelativeTime } from '../../utils';
+import { formatAccuracy, formatRelativeTime } from '../../utils';
 
 type HomeNavProp = CompositeNavigationProp<
   BottomTabNavigationProp<MainTabParamList, 'HomeTab'>,
   NativeStackNavigationProp<RootStackParamList>
 >;
 
+function getTimeGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function getFormattedHeaderDate(): string {
+  try {
+    return new Date().toLocaleDateString(undefined, {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+    });
+  } catch {
+    return 'Today';
+  }
+}
+
 export const HomeScreen: React.FC = () => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const navigation = useNavigation<HomeNavProp>();
   const { user } = useAuth();
   const {
     rooms,
     totalFriendsCount,
     currentlySharingCount,
-    notifications,
+    recentActivity,
     unreadNotificationCount,
-    settings,
     isLoadingRooms,
     roomsError,
     refreshRooms,
-    markAllNotificationsRead,
+    refreshNotifications,
+    refreshActivity,
   } = useCrew();
+  const {
+    isSharingEnabled,
+    isTogglingSharing,
+    startLocationSharing,
+    stopLocationSharing,
+  } = useLiveSync();
+  const { currentLocation } = useCurrentLocation();
+  const { showToast } = useToast();
 
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const activeUser = user ?? MOCK_CURRENT_USER;
+  const firstName = activeUser.fullName.trim().split(/\s+/)[0] || 'Crew';
+  const liveCrewCount = Math.max(
+    currentlySharingCount,
+    rooms.reduce((sum, r) => Math.max(sum, r.activeMemberCount ?? 0), 0)
+  );
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        refreshRooms(),
+        refreshNotifications(),
+        refreshActivity(),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleToggleLiveSharing = async (next: boolean) => {
+    if (isTogglingSharing) return;
+    if (next) {
+      if (rooms.length === 0) {
+        showToast(
+          'Join or Create a Room',
+          'Join or create a private crew room before sharing your live location.',
+          'info'
+        );
+        return;
+      }
+      await startLocationSharing();
+    } else {
+      await stopLocationSharing();
+      showToast(
+        'Location Sharing Paused',
+        'Your pin is now hidden from all rooms.',
+        'info'
+      );
+    }
+  };
 
   return (
     <ScreenContainer
       scrollable
       refreshControl={
         <RefreshControl
-          refreshing={isLoadingRooms && rooms.length > 0}
-          onRefresh={() => {
-            refreshRooms();
-          }}
-          tintColor={colors.accentSecondary}
+          refreshing={refreshing || (isLoadingRooms && rooms.length > 0)}
+          onRefresh={handleRefresh}
+          tintColor={theme.colors.accentPrimary}
         />
       }
     >
-      {/* Top Header */}
+      {/* Top Greeting Header + Notifications Bell */}
       <View style={styles.header}>
-        <View style={styles.headerBrand}>
-          <BrandLogo size="sm" showText={false} />
-          <View>
-            <Text style={styles.headerAppTitle}>
-              FindMy<Text style={{ color: colors.accentSecondary }}>Crew</Text>
+        <View style={styles.headerTextWrap}>
+          <Text style={styles.dateLabel}>{getFormattedHeaderDate()}</Text>
+          <Text style={styles.greetingTitle}>
+            {getTimeGreeting()}, {firstName}
+          </Text>
+        </View>
+
+        <TouchableOpacity
+          onPress={() => navigation.navigate('Notifications')}
+          style={styles.bellBtn}
+          accessibilityRole="button"
+          accessibilityLabel="Open notifications"
+          testID="home-notifications-btn"
+        >
+          <Ionicons
+            name="notifications-outline"
+            size={21}
+            color={theme.colors.textPrimary}
+          />
+          {unreadNotificationCount > 0 ? (
+            <View
+              testID="home-notifications-dot"
+              style={styles.unreadDot}
+            />
+          ) : null}
+        </TouchableOpacity>
+      </View>
+
+      {/* Live Sharing Status Strip */}
+      <View style={styles.statusStrip}>
+        <View style={styles.statusLeft}>
+          <View
+            style={[
+              styles.statusDot,
+              {
+                backgroundColor: isSharingEnabled
+                  ? theme.colors.success
+                  : theme.colors.textMuted,
+              },
+            ]}
+          />
+          <View style={styles.statusTextCol}>
+            <Text style={styles.statusTitle}>
+              {isSharingEnabled
+                ? 'Sharing live location'
+                : 'Location sharing paused'}
             </Text>
-            <Text style={styles.headerSub}>Private Crew Spaces</Text>
+            <Text style={styles.statusSub}>
+              {isSharingEnabled
+                ? `${rooms.length} ${rooms.length === 1 ? 'room' : 'rooms'} · Accuracy ${
+                    currentLocation?.accuracy != null
+                      ? formatAccuracy(currentLocation.accuracy)
+                      : 'GPS active'
+                  }`
+                : 'Your pin is hidden from all rooms'}
+            </Text>
           </View>
         </View>
-
-        <View style={styles.headerActions}>
-          <TouchableOpacity
-            onPress={() => setNotificationsOpen(true)}
-            style={styles.bellBtn}
-            accessibilityRole="button"
-            accessibilityLabel="Open notifications"
-          >
-            <Ionicons
-              name="notifications-outline"
-              size={21}
-              color={colors.textPrimary}
-            />
-            {unreadNotificationCount > 0 ? (
-              <View style={styles.unreadBadge}>
-                <Text style={styles.unreadText}>{unreadNotificationCount}</Text>
-              </View>
-            ) : null}
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => navigation.navigate('ProfileTab')}
-            accessibilityRole="button"
-            accessibilityLabel="Open profile"
-          >
-            <Avatar
-              initials={activeUser.avatarInitials}
-              color={activeUser.avatarColor}
-              imageUrl={activeUser.profileImageUrl}
-              size={40}
-              presenceStatus={
-                settings.isLocationSharingEnabled ? 'ONLINE' : 'SHARING_DISABLED'
-              }
-            />
-          </TouchableOpacity>
-        </View>
+        <Switch
+          value={isSharingEnabled}
+          onValueChange={handleToggleLiveSharing}
+          disabled={isTogglingSharing}
+          trackColor={{
+            false: theme.colors.borderStrong,
+            true: theme.colors.accentPrimary,
+          }}
+          thumbColor={
+            isSharingEnabled
+              ? theme.colors.onPrimary
+              : theme.colors.backgroundCard
+          }
+          accessibilityLabel="Toggle live location sharing"
+          testID="home-sharing-switch"
+        />
       </View>
 
-      {/* Welcome Hero */}
-      <LinearGradient
-        colors={colors.gradients.hero}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={[styles.heroCard, shadows.card]}
-      >
-        <View style={styles.heroTopRow}>
-          <StatusBadge
-            label={
-              settings.isLocationSharingEnabled
-                ? 'Sharing Preview Active'
-                : 'Location Sharing Off (Default)'
-            }
-            tone={settings.isLocationSharingEnabled ? 'success' : 'warning'}
-            icon={
-              settings.isLocationSharingEnabled ? 'radio' : 'shield-checkmark-outline'
-            }
-          />
-          <TouchableOpacity
-            onPress={() => navigation.navigate('Settings')}
-            style={styles.privacyShortcut}
-          >
-            <Ionicons name="options-outline" size={16} color={colors.accentSecondary} />
-          </TouchableOpacity>
-        </View>
-
-        <Text style={styles.welcomeTitle}>Hey, Welcome Back!</Text>
-        <Text style={styles.welcomeSubtitle}>Where is your crew today?</Text>
-        <Text style={styles.welcomeMeta}>
-          Signed in as {activeUser.fullName}
+      {/* Crew Online Summary Row + Map Shortcut */}
+      <View style={styles.crewSummaryRow}>
+        <Text style={styles.crewSummaryText}>
+          {liveCrewCount > 0
+            ? `${liveCrewCount} crew ${
+                liveCrewCount === 1 ? 'member' : 'members'
+              } online now`
+            : `${totalFriendsCount} crew ${
+                totalFriendsCount === 1 ? 'member' : 'members'
+              } across your rooms`}
         </Text>
-      </LinearGradient>
-
-      {/* Quick Statistics */}
-      <View style={styles.statsRow}>
-        <StatCard
-          label="Total Rooms"
-          value={rooms.length}
-          icon="albums-outline"
-          accentColor={colors.accentPrimary}
-        />
-        <StatCard
-          label="Total Friends"
-          value={totalFriendsCount}
-          icon="people-outline"
-          accentColor={colors.accentSecondary}
-        />
-        <StatCard
-          label="Sharing"
-          value={currentlySharingCount}
-          icon="radio-outline"
-          accentColor={colors.success}
-        />
+        <TouchableOpacity
+          onPress={() => navigation.navigate('MapTab')}
+          accessibilityRole="button"
+          testID="home-open-map-link"
+        >
+          <Text style={styles.openMapLink}>Open map</Text>
+        </TouchableOpacity>
       </View>
 
-      {/* Main Action Cards */}
-      <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>Quick Actions</Text>
-      </View>
-      <View style={styles.actionsGrid}>
-        <ActionCard
-          title="Create a Room"
-          subtitle="Start a private crew and generate an invite code."
-          icon="add-circle-outline"
-          accentColor={colors.accentSecondary}
-          featured
-          onPress={() => navigation.navigate('CreateRoom')}
+      {/* 2-Column Primary Quick Actions */}
+      <View style={styles.quickActionsGrid}>
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() =>
+            navigation.navigate('CreateJoinRoom', { initialTab: 'create' })
+          }
+          style={styles.quickActionPrimary}
           testID="home-create-room-btn"
-        />
-        <ActionCard
-          title="Join a Room"
-          subtitle="Enter a friend's invite code to connect."
-          icon="enter-outline"
-          accentColor={colors.success}
-          onPress={() => navigation.navigate('JoinRoom')}
-          testID="home-join-room-btn"
-        />
-      </View>
+          accessibilityRole="button"
+        >
+          <Ionicons
+            name="add"
+            size={18}
+            color={theme.colors.onPrimary}
+          />
+          <Text style={styles.quickActionPrimaryText}>Create room</Text>
+        </TouchableOpacity>
 
-      {/* My Rooms Section */}
-      <View style={styles.sectionHeader}>
-        <Text style={styles.sectionTitle}>My Rooms</Text>
-        <TouchableOpacity onPress={() => navigation.navigate('RoomsTab')}>
-          <Text style={styles.sectionLink}>See all ({rooms.length})</Text>
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() =>
+            navigation.navigate('CreateJoinRoom', { initialTab: 'join' })
+          }
+          style={styles.quickActionSecondary}
+          testID="home-join-room-btn"
+          accessibilityRole="button"
+        >
+          <Ionicons
+            name="qr-code-outline"
+            size={16}
+            color={theme.colors.onSecondary}
+          />
+          <Text style={styles.quickActionSecondaryText}>Join room</Text>
         </TouchableOpacity>
       </View>
 
       {roomsError ? (
-        <View style={{ marginBottom: spacing.md, gap: spacing.sm }}>
-          <MockBanner
-            tone="warning"
-            title={getApiErrorBannerTitle(roomsError, 'Unable to Load Rooms')}
-            message={roomsError.message}
-          />
-          <SecondaryButton
-            title="Retry Loading Rooms"
-            icon="refresh-outline"
-            variant="outline"
-            onPress={() => {
-              refreshRooms();
-            }}
-          />
-        </View>
+        <MockBanner
+          title={getApiErrorBannerTitle(roomsError, 'Room Sync Error')}
+          tone="warning"
+          message={roomsError.message}
+          style={styles.banner}
+        />
       ) : null}
 
-      {isLoadingRooms && rooms.length === 0 ? (
-        <View style={{ paddingVertical: spacing.xl, alignItems: 'center', gap: spacing.sm }}>
-          <ActivityIndicator size="small" color={colors.accentSecondary} />
-          <Text style={styles.headerSub}>Loading your crew rooms...</Text>
+      {/* Active Crew Rooms */}
+      <View style={styles.sectionBlock}>
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionTitle}>Active crew rooms</Text>
+          <TouchableOpacity
+            onPress={() => navigation.navigate('RoomsTab')}
+            accessibilityRole="button"
+          >
+            <Text style={styles.seeAllLink}>See all ({rooms.length})</Text>
+          </TouchableOpacity>
         </View>
-      ) : rooms.length === 0 ? (
-        <EmptyState
-          icon="compass-outline"
-          title="No Rooms Yet"
-          description="Create your own private room or join a friend's crew with an invitation code."
-          actionLabel="Create a Room"
-          onAction={() => navigation.navigate('CreateRoom')}
-          secondaryActionLabel="Join a Room"
-          onSecondaryAction={() => navigation.navigate('JoinRoom')}
-        />
-      ) : (
-        rooms.map((room) => (
-          <RoomCard
-            key={room.id}
-            room={room}
-            isAdmin={
-              room.currentUserRole === 'ADMIN' ||
-              room.createdByUserId === activeUser.id
-            }
-            onViewRoom={() =>
-              navigation.navigate('RoomDetails', { roomId: room.id })
-            }
-            onOpenMap={() =>
-              navigation.navigate('MapTab', { roomId: room.id })
+
+        {isLoadingRooms && rooms.length === 0 ? (
+          <View style={styles.loadingCard}>
+            <ActivityIndicator size="small" color={theme.colors.accentPrimary} />
+            <Text style={styles.loadingText}>Syncing your crew rooms...</Text>
+          </View>
+        ) : rooms.length === 0 ? (
+          <EmptyState
+            icon="compass-outline"
+            title="No crew rooms yet"
+            description="Create your first private room or join with an invite code to share live locations and chat."
+            actionLabel="Create room"
+            onAction={() =>
+              navigation.navigate('CreateJoinRoom', { initialTab: 'create' })
             }
           />
-        ))
-      )}
-
-      {/* Notifications Drawer/Modal */}
-      <Modal
-        transparent
-        visible={notificationsOpen}
-        animationType="fade"
-        onRequestClose={() => setNotificationsOpen(false)}
-      >
-        <TouchableWithoutFeedback onPress={() => setNotificationsOpen(false)}>
-          <View style={styles.modalBackdrop}>
-            <TouchableWithoutFeedback>
-              <View style={[styles.notifCard, shadows.floating]}>
-                <View style={styles.notifHeader}>
-                  <Text style={styles.notifTitle}>Activity & Invites</Text>
-                  <TouchableOpacity
-                    onPress={markAllNotificationsRead}
-                    style={styles.markReadBtn}
-                  >
-                    <Text style={styles.markReadText}>Mark all read</Text>
-                  </TouchableOpacity>
-                </View>
-
-                <ScrollView style={styles.notifList}>
-                  {notifications.length === 0 ? (
-                    <Text style={styles.notifItemMsg}>
-                      No pending room invitations right now.
-                    </Text>
+        ) : (
+          <View style={styles.outlinedList}>
+            {rooms.slice(0, 4).map((room, index) => (
+              <React.Fragment key={room.id}>
+                {index > 0 ? <View style={styles.listDivider} /> : null}
+                <TouchableOpacity
+                  activeOpacity={0.82}
+                  onPress={() =>
+                    navigation.navigate('RoomDetails', { roomId: room.id })
+                  }
+                  style={styles.roomRow}
+                >
+                  <View style={styles.roomRowLeft}>
+                    <Avatar
+                      initials={room.name.slice(0, 2).toUpperCase()}
+                      color={room.accentColor}
+                      size={44}
+                    />
+                    <View style={styles.roomRowText}>
+                      <Text style={styles.roomRowName} numberOfLines={1}>
+                        {room.name}
+                      </Text>
+                      <Text style={styles.roomRowMeta} numberOfLines={1}>
+                        {room.activeMemberCount} of {room.memberCount} live ·{' '}
+                        {room.latestActivityAt
+                          ? `Updated ${formatRelativeTime(room.latestActivityAt)}`
+                          : room.requireApproval
+                          ? 'Approval required'
+                          : 'Private room'}
+                      </Text>
+                    </View>
+                  </View>
+                  {room.activeMemberCount > 0 ? (
+                    <StatusBadge label="Live" tone="success" />
                   ) : (
-                    notifications.map((item) => (
-                      <TouchableOpacity
-                        key={item.id}
-                        onPress={() => {
-                          setNotificationsOpen(false);
-                          if (item.type === 'INVITE') {
-                            navigation.navigate('RoomsTab');
-                          } else if (item.relatedRoomId) {
-                            navigation.navigate('RoomDetails', {
-                              roomId: item.relatedRoomId,
-                            });
-                          }
-                        }}
-                        style={[
-                          styles.notifItem,
-                          !item.isRead && styles.notifItemUnread,
-                        ]}
-                      >
-                        <View style={styles.notifDotWrap}>
-                          <View
-                            style={[
-                              styles.notifDot,
-                              {
-                                backgroundColor: item.isRead
-                                  ? colors.textMuted
-                                  : colors.accentSecondary,
-                              },
-                            ]}
-                          />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.notifItemTitle}>{item.title}</Text>
-                          <Text style={styles.notifItemMsg}>{item.message}</Text>
-                          <Text style={styles.notifItemTime}>
-                            {formatRelativeTime(item.timestamp)}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
-                    ))
+                    <Ionicons
+                      name="chevron-forward"
+                      size={18}
+                      color={theme.colors.textSecondary}
+                    />
                   )}
-                </ScrollView>
-              </View>
-            </TouchableWithoutFeedback>
+                </TouchableOpacity>
+              </React.Fragment>
+            ))}
           </View>
-        </TouchableWithoutFeedback>
-      </Modal>
+        )}
+      </View>
+
+      {/* Recent Activity Feed */}
+      <View style={styles.sectionBlock}>
+        <View style={styles.sectionHeaderRow}>
+          <Text style={styles.sectionTitle}>Recent activity</Text>
+          {roomsError ? (
+            <SecondaryButton
+              title="Retry"
+              variant="outline"
+              onPress={handleRefresh}
+              style={styles.inlineRetryBtn}
+            />
+          ) : null}
+        </View>
+
+        {recentActivity.length === 0 ? (
+          <View style={styles.emptyActivityBox}>
+            <Text style={styles.emptyActivityText}>
+              Room arrivals, meetup pins, and sharing updates appear here as your
+              crew checks in.
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.activityList}>
+            {recentActivity.slice(0, 6).map((evt, index) => (
+              <React.Fragment key={evt.id}>
+                {index > 0 ? <View style={styles.listDivider} /> : null}
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() =>
+                    navigation.navigate('RoomDetails', { roomId: evt.roomId })
+                  }
+                  style={styles.activityRow}
+                >
+                  <Avatar
+                    initials={evt.actorAvatarInitials ?? 'FM'}
+                    color={evt.actorAvatarColor ?? theme.colors.accentPrimary}
+                    imageUrl={evt.actorProfileImageUrl}
+                    size={36}
+                  />
+                  <View style={styles.activityTextCol}>
+                    <Text style={styles.activityTitle} numberOfLines={2}>
+                      {evt.title}
+                    </Text>
+                    <Text style={styles.activityMeta} numberOfLines={1}>
+                      {evt.roomName}
+                      {evt.accuracyMeters != null
+                        ? ` · ${formatAccuracy(evt.accuracyMeters)}`
+                        : ''}
+                    </Text>
+                  </View>
+                  <Text style={styles.activityTime}>
+                    {formatRelativeTime(evt.createdAt)}
+                  </Text>
+                </TouchableOpacity>
+              </React.Fragment>
+            ))}
+          </View>
+        )}
+      </View>
     </ScreenContainer>
   );
 };
 
-const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: spacing.md,
-  },
-  headerBrand: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 2,
-  },
-  headerAppTitle: {
-    color: colors.textPrimary,
-    fontSize: 20,
-    fontWeight: '800',
-    letterSpacing: -0.3,
-  },
-  headerSub: {
-    color: colors.textMuted,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 4,
-  },
-  bellBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.full,
-    backgroundColor: colors.backgroundSecondary,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  unreadBadge: {
-    position: 'absolute',
-    top: -2,
-    right: -2,
-    minWidth: 18,
-    height: 18,
-    borderRadius: radius.full,
-    backgroundColor: colors.accentPrimary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-    borderWidth: 1.5,
-    borderColor: colors.backgroundPrimary,
-  },
-  unreadText: {
-    color: colors.onPrimary,
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  heroCard: {
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.lg,
-    marginBottom: spacing.md,
-  },
-  heroTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.md,
-  },
-  privacyShortcut: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.full,
-    backgroundColor: colors.backgroundElevated,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  welcomeTitle: {
-    ...typography.h1,
-  },
-  welcomeSubtitle: {
-    color: colors.accentSecondary,
-    fontSize: 16,
-    fontWeight: '600',
-    marginTop: 4,
-  },
-  welcomeMeta: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    marginTop: spacing.sm,
-  },
-  statsRow: {
-    flexDirection: 'row',
-    gap: spacing.sm + 2,
-    marginBottom: spacing.lg,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.sm + 4,
-  },
-  sectionTitle: {
-    ...typography.h3,
-  },
-  sectionLink: {
-    color: colors.accentSecondary,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  actionsGrid: {
-    flexDirection: 'row',
-    gap: spacing.sm + 4,
-    marginBottom: spacing.lg,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: colors.backgroundOverlay,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: spacing.lg,
-  },
-  notifCard: {
-    width: '100%',
-    maxWidth: 440,
-    maxHeight: '72%',
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.lg,
-  },
-  notifHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.md,
-  },
-  notifTitle: {
-    ...typography.h2,
-  },
-  markReadBtn: {
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-  },
-  markReadText: {
-    color: colors.accentSecondary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  notifList: {
-    maxHeight: 320,
-  },
-  notifItem: {
-    flexDirection: 'row',
-    gap: spacing.sm + 2,
-    padding: spacing.sm + 4,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    marginBottom: spacing.sm,
-    backgroundColor: colors.backgroundPrimary,
-  },
-  notifItemUnread: {
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.backgroundElevated,
-  },
-  notifDotWrap: {
-    paddingTop: 5,
-  },
-  notifDot: {
-    width: 8,
-    height: 8,
-    borderRadius: radius.full,
-  },
-  notifItemTitle: {
-    color: colors.textPrimary,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  notifItemMsg: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    lineHeight: 17,
-    marginTop: 2,
-  },
-  notifItemTime: {
-    color: colors.textMuted,
-    fontSize: 11,
-    marginTop: 4,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingTop: spacing.xs,
+      paddingBottom: spacing.gutterMd,
+    },
+    headerTextWrap: {
+      flex: 1,
+      gap: 2,
+    },
+    dateLabel: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+    },
+    greetingTitle: {
+      ...theme.typography.h1,
+    },
+    bellBtn: {
+      width: 42,
+      height: 42,
+      borderRadius: radius.full,
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+      position: 'relative',
+    },
+    unreadDot: {
+      position: 'absolute',
+      top: 9,
+      right: 10,
+      width: 8,
+      height: 8,
+      borderRadius: radius.full,
+      backgroundColor: theme.colors.accentOrange,
+    },
+    statusStrip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: theme.colors.secondarySurface,
+      borderRadius: radius.md,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.gutterMd,
+      marginBottom: spacing.gutterMd,
+      gap: spacing.sm,
+    },
+    statusLeft: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.gutterMd,
+    },
+    statusDot: {
+      width: 10,
+      height: 10,
+      borderRadius: radius.full,
+    },
+    statusTextCol: {
+      flex: 1,
+      gap: 2,
+    },
+    statusTitle: {
+      ...theme.typography.bodyMedium,
+    },
+    statusSub: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      fontVariant: ['tabular-nums'],
+    },
+    crewSummaryRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: spacing.sm,
+      borderBottomWidth: 1,
+      borderColor: theme.colors.divider,
+      marginBottom: spacing.gutterMd,
+    },
+    crewSummaryText: {
+      ...theme.typography.labelLg,
+      color: theme.colors.textPrimary,
+      fontVariant: ['tabular-nums'],
+    },
+    openMapLink: {
+      ...theme.typography.labelLg,
+      color: theme.colors.accentPrimary,
+    },
+    quickActionsGrid: {
+      flexDirection: 'row',
+      gap: spacing.gutterMd,
+      marginBottom: spacing.lg,
+    },
+    quickActionPrimary: {
+      flex: 1,
+      minHeight: 46,
+      borderRadius: radius.md,
+      backgroundColor: theme.colors.accentPrimary,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.xs + 2,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.gutterMd,
+    },
+    quickActionPrimaryText: {
+      ...theme.typography.labelLg,
+      color: theme.colors.onPrimary,
+    },
+    quickActionSecondary: {
+      flex: 1,
+      minHeight: 46,
+      borderRadius: radius.md,
+      backgroundColor: theme.colors.secondarySurface,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.xs + 2,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.gutterMd,
+    },
+    quickActionSecondaryText: {
+      ...theme.typography.labelLg,
+      color: theme.colors.onSecondary,
+    },
+    banner: {
+      marginBottom: spacing.md,
+    },
+    sectionBlock: {
+      marginBottom: spacing.lg,
+      gap: spacing.gutterMd,
+    },
+    sectionHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    sectionTitle: {
+      ...theme.typography.h3,
+    },
+    seeAllLink: {
+      ...theme.typography.labelMd,
+      color: theme.colors.accentPrimary,
+    },
+    loadingCard: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      padding: spacing.md,
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+    },
+    loadingText: {
+      ...theme.typography.body,
+      color: theme.colors.textSecondary,
+    },
+    outlinedList: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      paddingHorizontal: spacing.md,
+    },
+    listDivider: {
+      height: 1,
+      backgroundColor: theme.colors.divider,
+    },
+    roomRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: spacing.gutterMd,
+      gap: spacing.sm,
+    },
+    roomRowLeft: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.gutterMd,
+    },
+    roomRowText: {
+      flex: 1,
+      gap: 2,
+    },
+    roomRowName: {
+      ...theme.typography.h3,
+    },
+    roomRowMeta: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      fontVariant: ['tabular-nums'],
+    },
+    activityList: {
+      borderTopWidth: 1,
+      borderBottomWidth: 1,
+      borderColor: theme.colors.divider,
+    },
+    activityRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.gutterMd,
+      paddingVertical: spacing.gutterMd,
+    },
+    activityTextCol: {
+      flex: 1,
+      gap: 2,
+    },
+    activityTitle: {
+      ...theme.typography.bodyMedium,
+    },
+    activityMeta: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      fontVariant: ['tabular-nums'],
+    },
+    activityTime: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      fontVariant: ['tabular-nums'],
+      flexShrink: 0,
+    },
+    emptyActivityBox: {
+      padding: spacing.md,
+      borderRadius: radius.md,
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+    },
+    emptyActivityText: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      lineHeight: 18,
+    },
+    inlineRetryBtn: {
+      minHeight: 36,
+      paddingHorizontal: spacing.gutterMd,
+    },
+  });

@@ -385,7 +385,7 @@ describe('FindMyCrew Phase 3 UI & Room Management Flows', () => {
       );
 
       expect(
-        getByText('Stay Connected. Know Where Your Crew Is.')
+        getByText('Private crew locations, together')
       ).toBeTruthy();
 
       await act(async () => {
@@ -411,7 +411,9 @@ describe('FindMyCrew Phase 3 UI & Room Management Flows', () => {
       />
     );
 
-    expect(getByText('Your Friends, One Map')).toBeTruthy();
+    expect(
+      getByText('Stay close to the people you travel with.')
+    ).toBeTruthy();
     await fireEvent.press(getByLabelText('Skip onboarding'));
     expect(mockReplace).toHaveBeenCalledWith('Login');
   });
@@ -474,10 +476,14 @@ describe('FindMyCrew Phase 3 UI & Room Management Flows', () => {
     });
 
     await fireEvent.press(home.getByTestId('home-create-room-btn'));
-    expect(mockNavigate).toHaveBeenCalledWith('CreateRoom');
+    expect(mockNavigate).toHaveBeenCalledWith('CreateJoinRoom', {
+      initialTab: 'create',
+    });
 
     await fireEvent.press(home.getByTestId('home-join-room-btn'));
-    expect(mockNavigate).toHaveBeenCalledWith('JoinRoom');
+    expect(mockNavigate).toHaveBeenCalledWith('CreateJoinRoom', {
+      initialTab: 'join',
+    });
 
     const roomsScreen = await renderWithProviders(<RoomsListScreen />);
     await waitFor(() => {
@@ -495,18 +501,13 @@ describe('FindMyCrew Phase 3 UI & Room Management Flows', () => {
 
     try {
       const { getByTestId, getByPlaceholderText, getByText } =
-        await renderWithProviders(
-          <CreateRoomScreen
-            navigation={createNavMock()}
-            route={{ key: 'CreateRoom', name: 'CreateRoom' }}
-          />
-        );
+        await renderWithProviders(<CreateRoomScreen />);
 
       await fireEvent.press(getByTestId('create-room-submit-btn'));
       expect(getByText('Room name is required.')).toBeTruthy();
 
       await fireEvent.changeText(
-        getByPlaceholderText('e.g., Yosemite Weekend Squad'),
+        getByPlaceholderText('e.g., Tahoe Weekend Crew'),
         'Lake Tahoe Squad'
       );
       await fireEvent.press(getByTestId('create-room-submit-btn'));
@@ -514,16 +515,16 @@ describe('FindMyCrew Phase 3 UI & Room Management Flows', () => {
       await waitFor(() => {
         expect(roomApiService.createRoom).toHaveBeenCalled();
         expect(getByText('TAHO-8899')).toBeTruthy();
-        expect(getByText(/Room ID: room-created-99/)).toBeTruthy();
+        expect(getByText('Lake Tahoe Squad')).toBeTruthy();
       });
 
-      await fireEvent.press(getByText('Copy Code'));
+      await fireEvent.press(getByText('Copy'));
       expect(Clipboard.setStringAsync).toHaveBeenCalledWith('TAHO-8899');
 
-      await fireEvent.press(getByText('Share Invite'));
+      await fireEvent.press(getByText('Share'));
       expect(shareSpy).toHaveBeenCalled();
 
-      await fireEvent.press(getByText('Go to Room'));
+      await fireEvent.press(getByText('Open room'));
       expect(mockReplace).toHaveBeenCalledWith('RoomDetails', {
         roomId: 'room-created-99',
       });

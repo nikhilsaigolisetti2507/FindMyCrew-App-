@@ -61,6 +61,15 @@ public class UserNotification {
     @Column(name = "dedup_key", length = 160)
     private String dedupKey;
 
+    @Column(name = "related_invitation_id")
+    private UUID relatedInvitationId;
+
+    @Column(name = "related_user_id")
+    private UUID relatedUserId;
+
+    @Column(name = "action_status", length = 24)
+    private String actionStatus;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -141,5 +150,29 @@ public class UserNotification {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public UUID getRelatedInvitationId() {
+        return relatedInvitationId;
+    }
+
+    public void setRelatedInvitationId(UUID relatedInvitationId) {
+        this.relatedInvitationId = relatedInvitationId;
+    }
+
+    public UUID getRelatedUserId() {
+        return relatedUserId;
+    }
+
+    public void setRelatedUserId(UUID relatedUserId) {
+        this.relatedUserId = relatedUserId;
+    }
+
+    public String getActionStatus() {
+        return actionStatus;
+    }
+
+    public void setActionStatus(String actionStatus) {
+        this.actionStatus = actionStatus;
     }
 }

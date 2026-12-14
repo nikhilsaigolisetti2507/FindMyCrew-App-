@@ -11,6 +11,7 @@ import {
   Location,
   NotificationItem,
   Room,
+  RoomActivityEvent,
   RoomDetailsResponse,
   RoomIconName,
   RoomInvitation,
@@ -34,6 +35,7 @@ interface CreateRoomInput {
   description: string;
   iconName: RoomIconName;
   accentColor: string;
+  requireApproval?: boolean;
 }
 
 interface CrewContextValue {
@@ -44,6 +46,8 @@ interface CrewContextValue {
   invitations: RoomInvitation[];
   sentInvitations: RoomInvitation[];
   notifications: NotificationItem[];
+  recentActivity: RoomActivityEvent[];
+  isLoadingActivity: boolean;
   unreadNotificationCount: number;
   settings: UserSettings;
   isLoadingRooms: boolean;
@@ -52,15 +56,18 @@ interface CrewContextValue {
   totalFriendsCount: number;
   currentlySharingCount: number;
   refreshRooms: () => Promise<void>;
+  refreshActivity: () => Promise<void>;
   fetchRoomDetails: (roomId: string) => Promise<RoomDetailsResponse>;
   getRoomById: (roomId: string) => Room | undefined;
   getRoomMembers: (roomId: string) => RoomMember[];
   getRoomInvitations: (roomId: string) => RoomInvitation[];
   createRoom: (input: CreateRoomInput) => Promise<Room>;
   joinRoomByCode: (rawCode: string) => Promise<Room>;
+  joinRoomWithOutcome: (rawCode: string) => Promise<RoomDetailsResponse>;
   leaveRoom: (roomId: string) => Promise<void>;
   deleteRoom: (roomId: string) => Promise<void>;
   regenerateRoomInviteCode: (roomId: string) => Promise<Room>;
+  updateRoomPrivacy: (roomId: string, requireApproval: boolean) => Promise<Room>;
   toggleRoomLocationSharing: (roomId: string, shared: boolean) => Promise<RoomMember>;
   removeMember: (roomId: string, userId: string) => Promise<void>;
   updateMemberRole: (
@@ -82,6 +89,10 @@ interface CrewContextValue {
     invitationId: string,
     accept: boolean
   ) => Promise<Room | null>;
+  acceptIncomingInvitation: (invitationId: string) => Promise<RoomDetailsResponse>;
+  listPendingJoinRequests: (roomId: string) => Promise<RoomMember[]>;
+  approveJoinRequest: (roomId: string, userId: string) => Promise<RoomMember>;
+  declineJoinRequest: (roomId: string, userId: string) => Promise<void>;
   toggleLocationSharing: (enabled: boolean) => void;
   updateSettings: (partial: Partial<UserSettings>) => void;
   refreshNotifications: () => Promise<void>;
@@ -110,6 +121,8 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
   const [readNotifIds, setReadNotifIds] = useState<Record<string, boolean>>({});
   const [settings, setSettings] = useState<UserSettings>(MOCK_INITIAL_SETTINGS);
   const [isLoadingRooms, setIsLoadingRooms] = useState(false);
+  const [recentActivity, setRecentActivity] = useState<RoomActivityEvent[]>([]);
+  const [isLoadingActivity, setIsLoadingActivity] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [roomsError, setRoomsError] = useState<Error | null>(null);
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
@@ -165,13 +178,33 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [isAuthenticated, user]);
 
+  const refreshActivity = useCallback(async () => {
+    if (!isAuthenticated || !user) return;
+    if (typeof roomApiService?.getRecentActivity !== 'function') {
+      return;
+    }
+    setIsLoadingActivity(true);
+    try {
+      const items = await roomApiService.getRecentActivity(20);
+      if (Array.isArray(items)) {
+        setRecentActivity(items);
+      }
+    } catch {
+      // Keep UI resilient if activity fetch fails temporarily
+    } finally {
+      setIsLoadingActivity(false);
+    }
+  }, [isAuthenticated, user]);
+
   useEffect(() => {
     if (isAuthenticated && user) {
       refreshRooms();
       refreshNotifications().catch(() => undefined);
+      refreshActivity().catch(() => undefined);
     } else {
       setRooms([]);
       setBackendNotifications([]);
+      setRecentActivity([]);
       setRoomMembersByRoomId({});
       setRoomInvitationsByRoomId({});
       setInvitations([]);
@@ -179,7 +212,7 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
       setRoomsError(null);
       setIsLoadingRooms(false);
     }
-  }, [isAuthenticated, user, refreshRooms, refreshNotifications]);
+  }, [isAuthenticated, user, refreshRooms, refreshNotifications, refreshActivity]);
 
   const applyRoomDetails = useCallback((details: RoomDetailsResponse) => {
     setRooms((prev) => {
@@ -340,6 +373,7 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
           description: input.description.trim(),
           iconName: input.iconName,
           accentColor: input.accentColor,
+          requireApproval: input.requireApproval,
         });
         setRooms((prev) => [created, ...prev]);
         // Load full details (members + initial invitation) in background state
@@ -347,36 +381,48 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
           .getRoomDetails(created.id)
           .then(applyRoomDetails)
           .catch(() => undefined);
+        refreshActivity().catch(() => undefined);
         return created;
       } finally {
         setIsBusy(false);
       }
     },
-    [applyRoomDetails]
+    [applyRoomDetails, refreshActivity]
   );
 
-  const joinRoomByCode = useCallback(
-    async (rawCode: string): Promise<Room> => {
+  const joinRoomWithOutcome = useCallback(
+    async (rawCode: string): Promise<RoomDetailsResponse> => {
       setIsBusy(true);
       try {
         const details = await invitationApiService.joinRoomByCode({
           invitationCode: rawCode.trim().toUpperCase(),
         });
-        applyRoomDetails(details);
-        setInvitations((prev) =>
-          prev.filter(
-            (inv) =>
-              inv.invitationCode.toUpperCase() !==
-                details.room.inviteCode.toUpperCase() &&
-              inv.roomId !== details.room.id
-          )
-        );
-        return details.room;
+        if (details.membershipOutcome !== 'PENDING_APPROVAL') {
+          applyRoomDetails(details);
+          setInvitations((prev) =>
+            prev.filter(
+              (inv) =>
+                inv.invitationCode.toUpperCase() !==
+                  details.room.inviteCode.toUpperCase() &&
+                inv.roomId !== details.room.id
+            )
+          );
+          refreshActivity().catch(() => undefined);
+        }
+        return details;
       } finally {
         setIsBusy(false);
       }
     },
-    [applyRoomDetails]
+    [applyRoomDetails, refreshActivity]
+  );
+
+  const joinRoomByCode = useCallback(
+    async (rawCode: string): Promise<Room> => {
+      const details = await joinRoomWithOutcome(rawCode);
+      return details.room;
+    },
+    [joinRoomWithOutcome]
   );
 
   const leaveRoom = useCallback(async (roomId: string): Promise<void> => {
@@ -528,26 +574,152 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
   const respondToInvitation = useCallback(
     async (invitationId: string, accept: boolean): Promise<Room | null> => {
       const targetInvite = invitations.find((i) => i.id === invitationId);
-      if (!targetInvite) return null;
 
       setIsBusy(true);
       try {
         if (!accept) {
           await invitationApiService.declineIncomingInvitation(invitationId);
           setInvitations((prev) => prev.filter((inv) => inv.id !== invitationId));
+          setBackendNotifications((prev) =>
+            prev.map((n) =>
+              n.relatedInvitationId === invitationId
+                ? { ...n, isRead: true, actionStatus: 'DECLINED' }
+                : n
+            )
+          );
           return null;
         }
-        const details = await invitationApiService.joinRoomByCode({
-          invitationCode: targetInvite.invitationCode,
-        });
-        applyRoomDetails(details);
+
+        const details =
+          typeof invitationApiService.acceptIncomingInvitation === 'function'
+            ? await invitationApiService.acceptIncomingInvitation(invitationId)
+            : targetInvite
+            ? await invitationApiService.joinRoomByCode({
+                invitationCode: targetInvite.invitationCode,
+              })
+            : null;
+        if (!details) return null;
+
+        if (details.membershipOutcome !== 'PENDING_APPROVAL') {
+          applyRoomDetails(details);
+          refreshActivity().catch(() => undefined);
+        }
         setInvitations((prev) => prev.filter((inv) => inv.id !== invitationId));
+        setBackendNotifications((prev) =>
+          prev.map((n) =>
+            n.relatedInvitationId === invitationId
+              ? { ...n, isRead: true, actionStatus: 'ACCEPTED' }
+              : n
+          )
+        );
         return details.room;
       } finally {
         setIsBusy(false);
       }
     },
-    [applyRoomDetails, invitations]
+    [applyRoomDetails, invitations, refreshActivity]
+  );
+
+  const acceptIncomingInvitation = useCallback(
+    async (invitationId: string): Promise<RoomDetailsResponse> => {
+      setIsBusy(true);
+      try {
+        const details = await invitationApiService.acceptIncomingInvitation(invitationId);
+        if (details.membershipOutcome !== 'PENDING_APPROVAL') {
+          applyRoomDetails(details);
+          refreshActivity().catch(() => undefined);
+        }
+        setInvitations((prev) => prev.filter((inv) => inv.id !== invitationId));
+        setBackendNotifications((prev) =>
+          prev.map((n) =>
+            n.relatedInvitationId === invitationId
+              ? { ...n, isRead: true, actionStatus: 'ACCEPTED' }
+              : n
+          )
+        );
+        return details;
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [applyRoomDetails, refreshActivity]
+  );
+
+  const listPendingJoinRequests = useCallback(
+    async (roomId: string): Promise<RoomMember[]> => {
+      if (typeof invitationApiService.listPendingJoinRequests !== 'function') {
+        return [];
+      }
+      return invitationApiService.listPendingJoinRequests(roomId);
+    },
+    []
+  );
+
+  const approveJoinRequest = useCallback(
+    async (roomId: string, userId: string): Promise<RoomMember> => {
+      setIsBusy(true);
+      try {
+        const approved = await invitationApiService.approveJoinRequest(roomId, userId);
+        setBackendNotifications((prev) =>
+          prev.map((n) =>
+            n.relatedRoomId === roomId &&
+            n.relatedUserId === userId &&
+            n.eventType === 'JOIN_REQUEST'
+              ? { ...n, isRead: true, actionStatus: 'APPROVED' }
+              : n
+          )
+        );
+        roomApiService
+          .getRoomDetails(roomId)
+          .then(applyRoomDetails)
+          .catch(() => undefined);
+        refreshActivity().catch(() => undefined);
+        return approved;
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    [applyRoomDetails, refreshActivity]
+  );
+
+  const declineJoinRequest = useCallback(
+    async (roomId: string, userId: string): Promise<void> => {
+      setIsBusy(true);
+      try {
+        await invitationApiService.declineJoinRequest(roomId, userId);
+        setBackendNotifications((prev) =>
+          prev.map((n) =>
+            n.relatedRoomId === roomId &&
+            n.relatedUserId === userId &&
+            n.eventType === 'JOIN_REQUEST'
+              ? { ...n, isRead: true, actionStatus: 'DECLINED' }
+              : n
+          )
+        );
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    []
+  );
+
+  const updateRoomPrivacy = useCallback(
+    async (roomId: string, requireApproval: boolean): Promise<Room> => {
+      setIsBusy(true);
+      try {
+        const updated = await roomApiService.updateRoomPrivacy(
+          roomId,
+          requireApproval
+        );
+        setRooms((prev) =>
+          prev.map((r) => (r.id === roomId ? { ...r, ...updated } : r))
+        );
+        return updated;
+      } finally {
+        setIsBusy(false);
+      }
+    },
+    []
   );
 
   const toggleLocationSharing = useCallback((enabled: boolean) => {
@@ -654,6 +826,8 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
         invitations,
         sentInvitations,
         notifications,
+        recentActivity,
+        isLoadingActivity,
         unreadNotificationCount,
         settings,
         isLoadingRooms,
@@ -662,15 +836,18 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
         totalFriendsCount,
         currentlySharingCount,
         refreshRooms,
+        refreshActivity,
         fetchRoomDetails,
         getRoomById,
         getRoomMembers,
         getRoomInvitations,
         createRoom,
         joinRoomByCode,
+        joinRoomWithOutcome,
         leaveRoom,
         deleteRoom,
         regenerateRoomInviteCode,
+        updateRoomPrivacy,
         toggleRoomLocationSharing,
         removeMember,
         updateMemberRole,
@@ -679,6 +856,10 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
         sendInvitation,
         revokeInvitation,
         respondToInvitation,
+        acceptIncomingInvitation,
+        listPendingJoinRequests,
+        approveJoinRequest,
+        declineJoinRequest,
         toggleLocationSharing,
         updateSettings,
         refreshNotifications,

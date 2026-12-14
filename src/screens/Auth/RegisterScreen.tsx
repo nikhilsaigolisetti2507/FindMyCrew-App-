@@ -1,21 +1,20 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import {
-  AppHeader,
   AppTextInput,
-  Avatar,
+  IconButton,
   MockBanner,
   PrimaryButton,
   ScreenContainer,
 } from '../../components';
-import { colors, radius, spacing, typography } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { RootStackParamList } from '../../types';
 import { useAuth, useToast } from '../../hooks';
 import { getApiErrorBannerTitle } from '../../services';
 import {
-  getInitials,
   validateConfirmPassword,
   validateEmail,
   validateFullName,
@@ -31,37 +30,54 @@ interface FormErrors {
   email?: string;
   password?: string;
   confirmPassword?: string;
+  terms?: string;
 }
 
 export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const { register, isLoading } = useAuth();
   const { showToast } = useToast();
 
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
+  const [usernameEdited, setUsernameEdited] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [avatarColor, setAvatarColor] = useState<string>(colors.crewPalette[0]);
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [submitError, setSubmitError] = useState<string | undefined>();
   const [submitErrorTitle, setSubmitErrorTitle] = useState<string>('Registration Error');
   const [errors, setErrors] = useState<FormErrors>({});
 
-  const previewInitials = getInitials(fullName || 'New Crew');
+  const deriveUsername = (rawName: string) =>
+    rawName
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, '.')
+      .replace(/^\.+|\.+$/g, '')
+      .slice(0, 24);
 
   const handleRegister = async () => {
+    const resolvedUsername = username.trim() || deriveUsername(fullName);
     const nameRes = validateFullName(fullName);
-    const userRes = validateUsername(username);
+    const userRes = validateUsername(resolvedUsername);
     const emailRes = validateEmail(email);
     const passRes = validatePassword(password);
-    const confirmRes = validateConfirmPassword(password, confirmPassword);
+    const confirmRes = confirmPassword
+      ? validateConfirmPassword(password, confirmPassword)
+      : { isValid: true, error: undefined };
+    const termsErr = termsAccepted
+      ? undefined
+      : 'Please agree to the Terms of Service and Privacy Policy.';
 
     if (
       !nameRes.isValid ||
       !userRes.isValid ||
       !emailRes.isValid ||
       !passRes.isValid ||
-      !confirmRes.isValid
+      !confirmRes.isValid ||
+      Boolean(termsErr)
     ) {
       setErrors({
         fullName: nameRes.error,
@@ -69,6 +85,7 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
         email: emailRes.error,
         password: passRes.error,
         confirmPassword: confirmRes.error,
+        terms: termsErr,
       });
       return;
     }
@@ -78,14 +95,15 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
     try {
       await register({
         fullName,
-        username,
+        username: resolvedUsername,
         email,
         password,
-        avatarColor,
+        avatarColor: theme.colors.crewPalette[0],
+        termsAccepted: true,
       });
       showToast(
         'Account Created',
-        'Welcome to FindMyCrew! Location sharing is OFF by default.',
+        'Welcome to FindMyCrew! Location sharing stays paused until you enable it.',
         'success'
       );
       navigation.replace('MainTabs');
@@ -100,79 +118,73 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
   };
 
   return (
-    <ScreenContainer scrollable>
-      <AppHeader title="Create Account" subtitle="Join your private crew map" />
-
-      <MockBanner
-        title={submitError ? submitErrorTitle : 'Secure Account Registration'}
-        tone={submitError ? 'warning' : 'info'}
-        message={
-          submitError ??
-          'Creates your FindMyCrew account with BCrypt password hashing and JWT authentication.'
-        }
-        style={styles.banner}
-      />
-
-      {/* Profile picture placeholder & color picker */}
-      <View style={styles.avatarSection}>
-        <View style={styles.avatarPickerBox}>
-          <Avatar
-            initials={previewInitials}
-            color={avatarColor}
-            size={74}
-            ringColor={colors.accentPrimary}
+    <ScreenContainer scrollable contentContainerStyle={styles.scrollContent}>
+      <View>
+        <View style={styles.topBar}>
+          <IconButton
+            icon="arrow-back"
+            onPress={() => {
+              if (navigation.canGoBack()) {
+                navigation.goBack();
+              } else {
+                navigation.replace('Onboarding');
+              }
+            }}
+            accessibilityLabel="Back"
+            size={40}
           />
-          <View style={styles.cameraPill}>
-            <Ionicons name="camera-outline" size={14} color={colors.onPrimary} />
-          </View>
+          <Text style={styles.stepLabel}>Step 1 of 1</Text>
         </View>
-        <Text style={styles.avatarHint}>Profile Avatar Placeholder</Text>
-        <View style={styles.paletteRow}>
-          {colors.crewPalette.slice(0, 6).map((swatch) => (
-            <TouchableOpacity
-              key={swatch}
-              onPress={() => setAvatarColor(swatch)}
-              style={[
-                styles.swatch,
-                { backgroundColor: swatch },
-                avatarColor === swatch && styles.swatchActive,
-              ]}
-              accessibilityLabel={`Select avatar color ${swatch}`}
-            />
-          ))}
-        </View>
-      </View>
 
-      <View style={styles.formCard}>
+        <View style={styles.headingBlock}>
+          <Text style={styles.title}>Create your account</Text>
+          <Text style={styles.subtitle}>
+            Use your real name so friends recognize you on the map.
+          </Text>
+        </View>
+
+        {submitError ? (
+          <MockBanner
+            title={submitErrorTitle}
+            tone="warning"
+            message={submitError}
+            style={styles.banner}
+          />
+        ) : null}
+
         <AppTextInput
-          label="Full Name"
-          placeholder="Jordan Vance"
-          leftIcon="person-outline"
+          label="Full name"
+          placeholder="Maya Chen"
+          autoCapitalize="words"
           value={fullName}
           onChangeText={(t) => {
             setFullName(t);
+            if (!usernameEdited) {
+              setUsername(deriveUsername(t));
+            }
             if (errors.fullName) setErrors((p) => ({ ...p, fullName: undefined }));
           }}
           error={errors.fullName}
         />
 
         <AppTextInput
-          label="Username"
-          placeholder="jordan.v"
-          leftIcon="at-outline"
+          label="Handle"
+          placeholder="maya.chen"
+          leftIcon="at"
           autoCapitalize="none"
           autoCorrect={false}
           value={username}
           onChangeText={(t) => {
-            setUsername(t);
+            setUsernameEdited(true);
+            setUsername(t.toLowerCase());
             if (errors.username) setErrors((p) => ({ ...p, username: undefined }));
           }}
           error={errors.username}
         />
 
         <AppTextInput
-          label="Email Address"
-          placeholder="jordan@example.com"
+          label="Email address"
+          placeholder="maya.chen@findmycrew.app"
           leftIcon="mail-outline"
           keyboardType="email-address"
           autoCapitalize="none"
@@ -187,9 +199,10 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
 
         <AppTextInput
           label="Password"
-          placeholder="Minimum 6 characters"
+          placeholder="At least 6 characters"
           leftIcon="lock-closed-outline"
           isPassword
+          helperText="Include a number or symbol for account safety"
           value={password}
           onChangeText={(t) => {
             setPassword(t);
@@ -199,8 +212,8 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
         />
 
         <AppTextInput
-          label="Confirm Password"
-          placeholder="Re-enter your password"
+          label="Confirm password"
+          placeholder="Re-enter password"
           leftIcon="shield-checkmark-outline"
           isPassword
           value={confirmPassword}
@@ -213,91 +226,140 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
           error={errors.confirmPassword}
         />
 
+        <TouchableOpacity
+          activeOpacity={0.8}
+          onPress={() => {
+            setTermsAccepted((prev) => !prev);
+            if (errors.terms) setErrors((p) => ({ ...p, terms: undefined }));
+          }}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: termsAccepted }}
+          testID="register-terms-checkbox"
+          style={styles.termsRow}
+        >
+          <View style={[styles.checkbox, termsAccepted && styles.checkboxChecked]}>
+            {termsAccepted ? (
+              <Ionicons name="checkmark" size={13} color={theme.colors.onPrimary} />
+            ) : null}
+          </View>
+          <Text style={styles.termsText}>
+            I agree to the{' '}
+            <Text style={styles.termsBold}>Terms of Service</Text> and{' '}
+            <Text style={styles.termsBold}>Privacy Policy</Text>. My location is
+            only shared with rooms I join.
+          </Text>
+        </TouchableOpacity>
+        {errors.terms ? (
+          <Text style={styles.termsError}>{errors.terms}</Text>
+        ) : null}
+
         <PrimaryButton
-          title="Create Account"
-          icon="person-add-outline"
+          title="Create account"
           loading={isLoading}
           onPress={handleRegister}
           testID="register-submit-btn"
+          style={styles.submitBtn}
         />
       </View>
 
       <View style={styles.footerRow}>
-        <Text style={styles.footerText}>Already have an account?</Text>
+        <Text style={styles.footerPrompt}>Already have an account?</Text>
         <TouchableOpacity onPress={() => navigation.navigate('Login')}>
-          <Text style={styles.footerLink}>Sign In</Text>
+          <Text style={styles.footerLink}> Sign in</Text>
         </TouchableOpacity>
       </View>
     </ScreenContainer>
   );
 };
 
-const styles = StyleSheet.create({
-  banner: {
-    marginBottom: spacing.md,
-  },
-  avatarSection: {
-    alignItems: 'center',
-    marginBottom: spacing.md + 4,
-  },
-  avatarPickerBox: {
-    position: 'relative',
-  },
-  cameraPill: {
-    position: 'absolute',
-    bottom: 0,
-    right: -2,
-    width: 26,
-    height: 26,
-    borderRadius: radius.full,
-    backgroundColor: colors.accentPrimary,
-    borderWidth: 2,
-    borderColor: colors.backgroundPrimary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarHint: {
-    ...typography.caption,
-    fontSize: 12,
-    marginTop: spacing.xs + 4,
-  },
-  paletteRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    marginTop: spacing.sm,
-  },
-  swatch: {
-    width: 24,
-    height: 24,
-    borderRadius: radius.full,
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
-  swatchActive: {
-    borderColor: colors.textPrimary,
-    transform: [{ scale: 1.12 }],
-  },
-  formCard: {
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.lg,
-  },
-  footerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    marginTop: spacing.lg,
-  },
-  footerText: {
-    color: colors.textSecondary,
-    fontSize: 14,
-  },
-  footerLink: {
-    color: colors.accentSecondary,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    scrollContent: {
+      flexGrow: 1,
+      justifyContent: 'space-between',
+      paddingTop: spacing.xs,
+      paddingBottom: spacing.xl,
+    },
+    topBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingBottom: spacing.gutterMd,
+    },
+    stepLabel: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+    },
+    headingBlock: {
+      marginBottom: spacing.md,
+    },
+    title: {
+      ...theme.typography.heroTitle,
+      fontSize: 28,
+      lineHeight: 34,
+    },
+    subtitle: {
+      ...theme.typography.body,
+      color: theme.colors.textSecondary,
+      marginTop: spacing.xs,
+    },
+    banner: {
+      marginBottom: spacing.md,
+    },
+    termsRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: spacing.gutterMd,
+      marginTop: spacing.xs,
+      marginBottom: spacing.xs,
+    },
+    checkbox: {
+      width: 20,
+      height: 20,
+      marginTop: 2,
+      borderRadius: radius.xs - 2,
+      borderWidth: 1.5,
+      borderColor: theme.colors.borderStrong,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.colors.backgroundCard,
+    },
+    checkboxChecked: {
+      backgroundColor: theme.colors.accentPrimary,
+      borderColor: theme.colors.accentPrimary,
+    },
+    termsText: {
+      flex: 1,
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      lineHeight: 18,
+    },
+    termsBold: {
+      fontWeight: '700',
+      color: theme.colors.textPrimary,
+    },
+    termsError: {
+      ...theme.typography.caption,
+      color: theme.colors.danger,
+      marginBottom: spacing.sm,
+    },
+    submitBtn: {
+      marginTop: spacing.sm,
+    },
+    footerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingTop: spacing.md,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.divider,
+    },
+    footerPrompt: {
+      ...theme.typography.body,
+      color: theme.colors.textSecondary,
+    },
+    footerLink: {
+      ...theme.typography.labelLg,
+      color: theme.colors.accentPrimary,
+    },
+  });

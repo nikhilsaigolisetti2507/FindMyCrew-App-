@@ -3,9 +3,9 @@ import { colors } from '../theme';
 
 export const APP_INFO = {
   name: 'FindMyCrew',
-  tagline: 'Stay Connected. Know Where Your Crew Is.',
-  version: '1.0.0',
-  phaseLabel: 'Phase 5 • Real-Time Live Location Sharing',
+  tagline: 'Private crew locations, together',
+  version: '2.4.0',
+  phaseLabel: 'Live Crew Locations & Chat',
   inviteBaseUrl: 'https://findmycrew.app/join',
 } as const;
 

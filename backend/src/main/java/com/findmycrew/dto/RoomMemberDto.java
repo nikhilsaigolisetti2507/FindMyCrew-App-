@@ -12,10 +12,16 @@ public record RoomMemberDto(
     String membershipStatus,
     String markerColor,
     Instant joinedAt,
-    boolean locationShared
+    boolean locationShared,
+    boolean online,
+    Instant lastActiveAt
 ) {
 
     public static RoomMemberDto from(RoomMember member) {
+        return from(member, false, null);
+    }
+
+    public static RoomMemberDto from(RoomMember member, boolean online, Instant lastActiveAt) {
         return new RoomMemberDto(
             member.getId().toString(),
             member.getRoom().getId().toString(),
@@ -25,7 +31,9 @@ public record RoomMemberDto(
             member.getMembershipStatus().name(),
             member.getMarkerColor(),
             member.getJoinedAt(),
-            member.isLocationShared()
+            member.isLocationShared(),
+            online,
+            lastActiveAt
         );
     }
 }

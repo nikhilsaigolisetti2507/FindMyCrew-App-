@@ -15,6 +15,17 @@ public record CreateRoomRequest(
     String iconName,
 
     @Size(max = 16, message = "Accent color must be 16 characters or less.")
-    String accentColor
+    String accentColor,
+
+    Boolean requireApproval
 ) {
+
+    public CreateRoomRequest(
+        String roomName,
+        String description,
+        String iconName,
+        String accentColor
+    ) {
+        this(roomName, description, iconName, accentColor, null);
+    }
 }

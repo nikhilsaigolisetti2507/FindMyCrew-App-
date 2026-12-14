@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { MemberLocationStatus } from '../../types';
-import { colors, radius, shadows } from '../../theme';
+import { AppTheme, radius } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 
 interface MemberMarkerPinProps {
   initials: string;
@@ -26,6 +27,8 @@ export const MemberMarkerPin: React.FC<MemberMarkerPinProps> = React.memo(({
   isSelected = false,
   onPress,
 }) => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const [imageError, setImageError] = useState(false);
 
   useEffect(() => {
@@ -37,14 +40,14 @@ export const MemberMarkerPin: React.FC<MemberMarkerPinProps> = React.memo(({
 
   const badgeColor =
     locationStatus === 'LIVE'
-      ? colors.success
+      ? theme.colors.success
       : locationStatus === 'BUFFERED' || locationStatus === 'STALE'
-      ? colors.warning
+      ? theme.colors.warning
       : locationStatus === 'OFFLINE'
-      ? colors.textMuted
+      ? theme.colors.textMuted
       : isSharing
-      ? colors.success
-      : colors.warning;
+      ? theme.colors.success
+      : theme.colors.warning;
 
   return (
     <TouchableOpacity
@@ -58,7 +61,7 @@ export const MemberMarkerPin: React.FC<MemberMarkerPinProps> = React.memo(({
           styles.outerHalo,
           {
             borderColor: isSelected
-              ? colors.textPrimary
+              ? theme.colors.textPrimary
               : isSharing
               ? `${color}66`
               : 'transparent',
@@ -73,10 +76,12 @@ export const MemberMarkerPin: React.FC<MemberMarkerPinProps> = React.memo(({
         <View
           style={[
             styles.circle,
-            shadows.floating,
+            theme.shadows.floating,
             {
               backgroundColor: color,
-              borderColor: isSelected ? colors.textPrimary : colors.white,
+              borderColor: isSelected
+                ? theme.colors.textPrimary
+                : theme.colors.white,
               transform: [{ scale: isSelected ? 1.12 : 1 }],
             },
           ]}
@@ -105,24 +110,24 @@ export const MemberMarkerPin: React.FC<MemberMarkerPinProps> = React.memo(({
       <View
         style={[
           styles.pointer,
-          { borderTopColor: isSelected ? colors.textPrimary : color },
+          { borderTopColor: isSelected ? theme.colors.textPrimary : color },
         ]}
       />
 
       <View
         style={[
           styles.labelPill,
-          shadows.card,
+          theme.shadows.card,
           isSelected && {
-            backgroundColor: colors.accentSoft,
-            borderColor: colors.accentPrimary,
+            backgroundColor: theme.colors.accentSoft,
+            borderColor: theme.colors.accentPrimary,
           },
         ]}
       >
         <Text
           style={[
             styles.labelText,
-            isSelected && { color: colors.onPrimarySoft },
+            isSelected && { color: theme.colors.onPrimarySoft },
           ]}
           numberOfLines={1}
         >
@@ -143,104 +148,112 @@ export const ClusterMarkerPin: React.FC<ClusterMarkerPinProps> = React.memo(({
   count,
   color,
   onPress,
-}) => (
-  <TouchableOpacity
-    activeOpacity={0.9}
-    onPress={onPress}
-    disabled={!onPress}
-    style={styles.container}
-  >
-    <View
-      style={[
-        styles.outerHalo,
-        {
-          borderColor: colors.accentPrimary,
-          backgroundColor: 'rgba(120, 149, 121, 0.24)',
-        },
-      ]}
+}) => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+
+  return (
+    <TouchableOpacity
+      activeOpacity={0.9}
+      onPress={onPress}
+      disabled={!onPress}
+      style={styles.container}
     >
       <View
         style={[
-          styles.circle,
-          shadows.floating,
+          styles.outerHalo,
           {
-            backgroundColor: colors.accentSecondary,
-            borderColor: color || colors.white,
+            borderColor: theme.colors.accentPrimary,
+            backgroundColor: 'rgba(120, 149, 121, 0.24)',
           },
         ]}
       >
-        <Text style={styles.initials}>{count}</Text>
+        <View
+          style={[
+            styles.circle,
+            theme.shadows.floating,
+            {
+              backgroundColor: theme.isDark
+                ? theme.colors.backgroundCard
+                : theme.colors.accentSecondary,
+              borderColor: color || theme.colors.white,
+            },
+          ]}
+        >
+          <Text style={styles.initials}>{count}</Text>
+        </View>
       </View>
-    </View>
-    <View style={[styles.labelPill, shadows.card]}>
-      <Text style={styles.labelText} numberOfLines={1}>
-        {count} crew
-      </Text>
-    </View>
-  </TouchableOpacity>
-));
-
-const styles = StyleSheet.create({
-  container: {
-    alignItems: 'center',
-  },
-  outerHalo: {
-    padding: 5,
-    borderRadius: radius.full,
-    borderWidth: 1.5,
-  },
-  circle: {
-    width: 42,
-    height: 42,
-    borderRadius: radius.full,
-    borderWidth: 2.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  avatarImage: {
-    width: 37,
-    height: 37,
-    borderRadius: radius.full,
-  },
-  initials: {
-    color: colors.white,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  liveBadge: {
-    position: 'absolute',
-    top: -1,
-    right: -1,
-    width: 11,
-    height: 11,
-    borderRadius: radius.full,
-    borderWidth: 2,
-    borderColor: colors.white,
-  },
-  pointer: {
-    width: 0,
-    height: 0,
-    borderLeftWidth: 6,
-    borderRightWidth: 6,
-    borderTopWidth: 7,
-    borderLeftColor: 'transparent',
-    borderRightColor: 'transparent',
-    marginTop: -2,
-  },
-  labelPill: {
-    marginTop: 3,
-    backgroundColor: colors.backgroundSecondary,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    borderRadius: radius.full,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    maxWidth: 96,
-  },
-  labelText: {
-    color: colors.textPrimary,
-    fontSize: 11,
-    fontWeight: '700',
-  },
+      <View style={[styles.labelPill, theme.shadows.card]}>
+        <Text style={styles.labelText} numberOfLines={1}>
+          {count} crew
+        </Text>
+      </View>
+    </TouchableOpacity>
+  );
 });
+
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    container: {
+      alignItems: 'center',
+    },
+    outerHalo: {
+      padding: 5,
+      borderRadius: radius.full,
+      borderWidth: 1.5,
+    },
+    circle: {
+      width: 42,
+      height: 42,
+      borderRadius: radius.full,
+      borderWidth: 2.5,
+      alignItems: 'center',
+      justifyContent: 'center',
+      position: 'relative',
+    },
+    avatarImage: {
+      width: 37,
+      height: 37,
+      borderRadius: radius.full,
+    },
+    initials: {
+      color: theme.colors.white,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    liveBadge: {
+      position: 'absolute',
+      top: -1,
+      right: -1,
+      width: 11,
+      height: 11,
+      borderRadius: radius.full,
+      borderWidth: 2,
+      borderColor: theme.colors.white,
+    },
+    pointer: {
+      width: 0,
+      height: 0,
+      borderLeftWidth: 6,
+      borderRightWidth: 6,
+      borderTopWidth: 7,
+      borderLeftColor: 'transparent',
+      borderRightColor: 'transparent',
+      marginTop: -2,
+    },
+    labelPill: {
+      marginTop: 3,
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      borderRadius: radius.full,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      maxWidth: 96,
+    },
+    labelText: {
+      color: theme.colors.textPrimary,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+  });

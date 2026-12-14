@@ -3,13 +3,22 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import { LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type * as LeafletNs from 'leaflet';
-import { LIGHT_MAP_STYLE, colors, radius, shadows, spacing } from '../../theme';
+import {
+  AppColorPalette,
+  AppTheme,
+  DARK_MAP_STYLE,
+  LIGHT_MAP_STYLE,
+  radius,
+  spacing,
+} from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { Location } from '../../types';
 import {
   InteractiveMapHandle,
@@ -81,37 +90,53 @@ function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function renderClusterMarkerHtml(count: number): string {
+function renderClusterMarkerHtml(
+  count: number,
+  palette: AppColorPalette,
+  isDark: boolean
+): string {
+  const circleBg = isDark ? palette.backgroundCard : palette.accentSecondary;
   return `
     <div style="display:flex;flex-direction:column;align-items:center;font-family:system-ui,-apple-system,sans-serif;pointer-events:auto;">
-      <div style="padding:5px;border-radius:999px;border:1.5px solid ${colors.accentPrimary};background:rgba(120,149,121,0.24);">
-        <div style="width:42px;height:42px;border-radius:999px;background:${colors.accentSecondary};border:2.5px solid ${colors.white};display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:13px;box-shadow:0 4px 12px rgba(41,43,40,0.22);">
+      <div style="padding:5px;border-radius:999px;border:1.5px solid ${palette.accentPrimary};background:rgba(120,149,121,0.24);">
+        <div style="width:42px;height:42px;border-radius:999px;background:${circleBg};border:2.5px solid ${isDark ? palette.accentSecondary : palette.white};display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:13px;box-shadow:0 4px 12px rgba(41,43,40,0.22);">
           ${count}
         </div>
       </div>
-      <div style="margin-top:4px;background:${colors.backgroundSecondary};border:1px solid ${colors.borderSubtle};border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;color:${colors.textPrimary};white-space:nowrap;">
+      <div style="margin-top:4px;background:${palette.backgroundCard};border:1px solid ${palette.borderSubtle};border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;color:${palette.textPrimary};white-space:nowrap;">
         ${count} crew
       </div>
     </div>
   `;
 }
 
-function renderMemberMarkerHtml(item: MapMarkerItem, isSelected: boolean): string {
+function renderMemberMarkerHtml(
+  item: MapMarkerItem,
+  isSelected: boolean,
+  palette: AppColorPalette,
+  isDark: boolean
+): string {
   const circleBg = item.isCurrentUser
-    ? colors.accentSecondary
+    ? isDark
+      ? palette.backgroundCard
+      : palette.accentSecondary
     : item.member.markerColor;
-  const borderCol = isSelected ? colors.textPrimary : colors.white;
+  const borderCol = isSelected
+    ? palette.textPrimary
+    : item.isCurrentUser && isDark
+    ? palette.accentSecondary
+    : palette.white;
   const dotCol = item.isCurrentUser
-    ? colors.success
+    ? palette.success
     : item.member.locationStatus === 'LIVE'
-    ? colors.success
+    ? palette.success
     : item.member.locationStatus === 'STALE'
-    ? colors.warning
+    ? palette.warning
     : item.member.locationStatus === 'OFFLINE'
-    ? colors.textMuted
+    ? palette.textMuted
     : item.member.isSharingLocation
-    ? colors.success
-    : colors.warning;
+    ? palette.success
+    : palette.warning;
   const rawLabel = item.isCurrentUser
     ? 'You (GPS)'
     : item.member.user.fullName.split(' ')[0];
@@ -128,14 +153,14 @@ function renderMemberMarkerHtml(item: MapMarkerItem, isSelected: boolean): strin
 
   return `
     <div style="display:flex;flex-direction:column;align-items:center;font-family:system-ui,-apple-system,sans-serif;pointer-events:auto;">
-      <div style="padding:5px;border-radius:999px;border:1.5px solid ${isSelected ? colors.accentSecondary : colors.accentPrimary};background:rgba(120,149,121,0.22);">
+      <div style="padding:5px;border-radius:999px;border:1.5px solid ${isSelected ? palette.accentSecondary : palette.accentPrimary};background:rgba(120,149,121,0.22);">
         <div style="position:relative;width:42px;height:42px;border-radius:999px;background:${circleBg};border:2.5px solid ${borderCol};display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:13px;box-shadow:0 4px 12px rgba(41,43,40,0.18);">
           ${avatarInner}
           <span style="position:absolute;top:-2px;right:-2px;width:11px;height:11px;border-radius:999px;background:${dotCol};border:2px solid #fff;"></span>
         </div>
       </div>
-      <div style="width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-top:7px solid ${isSelected ? colors.textPrimary : circleBg};margin-top:-2px;"></div>
-      <div style="margin-top:3px;background:${isSelected ? colors.accentSoft : colors.backgroundSecondary};border:1px solid ${item.isCurrentUser || isSelected ? colors.accentPrimary : colors.borderSubtle};border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;color:${isSelected ? colors.onPrimarySoft : colors.textPrimary};white-space:nowrap;box-shadow:0 2px 6px rgba(41,43,40,0.08);">
+      <div style="width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-top:7px solid ${isSelected ? palette.textPrimary : item.isCurrentUser && isDark ? palette.accentSecondary : circleBg};margin-top:-2px;"></div>
+      <div style="margin-top:3px;background:${isSelected ? palette.accentSoft : palette.backgroundCard};border:1px solid ${item.isCurrentUser || isSelected ? palette.accentPrimary : palette.borderSubtle};border-radius:999px;padding:2px 8px;font-size:11px;font-weight:700;color:${isSelected ? palette.onPrimarySoft : palette.textPrimary};white-space:nowrap;box-shadow:0 2px 6px rgba(41,43,40,0.08);">
         ${safeLabel}
       </div>
     </div>
@@ -264,6 +289,8 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
     },
     ref
   ) => {
+    const { theme } = useTheme();
+    const styles = useMemo(() => createStyles(theme), [theme]);
     const apiKey = getGoogleMapsWebApiKey();
     const fallbackRef = useRef<InteractiveMapHandle>(null);
 
@@ -336,7 +363,12 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
               minZoom: MIN_MAP_ZOOM,
               maxZoom: MAX_MAP_ZOOM,
               mapTypeId: mapType === 'satellite' ? 'satellite' : 'roadmap',
-              styles: mapType === 'standard' ? LIGHT_MAP_STYLE : undefined,
+              styles:
+                mapType === 'standard'
+                  ? theme.isDark
+                    ? DARK_MAP_STYLE
+                    : LIGHT_MAP_STYLE
+                  : undefined,
               disableDefaultUI: true,
               gestureHandling: 'greedy',
               clickableIcons: false,
@@ -372,9 +404,14 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         mapType === 'satellite' ? 'satellite' : 'roadmap'
       );
       mapInstanceRef.current.setOptions({
-        styles: mapType === 'standard' ? LIGHT_MAP_STYLE : null,
+        styles:
+          mapType === 'standard'
+            ? theme.isDark
+              ? DARK_MAP_STYLE
+              : LIGHT_MAP_STYLE
+            : null,
       });
-    }, [mapType, sdkStatus]);
+    }, [mapType, sdkStatus, theme.isDark]);
 
     // Initialize interactive Leaflet map with HiDPI Google Satellite & Normal tiles
     useEffect(() => {
@@ -639,7 +676,8 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         typeof currentUserLocation.accuracyMeters === 'number' &&
         currentUserLocation.accuracyMeters > 0
       ) {
-        const strokeCol = mapType === 'satellite' ? '#FFFFFF' : colors.accentPrimary;
+        const strokeCol =
+          mapType === 'satellite' ? '#FFFFFF' : theme.colors.accentPrimary;
         if (!leafletCircleRef.current) {
           leafletCircleRef.current = L.circle(
             [currentUserLocation.latitude, currentUserLocation.longitude],
@@ -648,7 +686,7 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
               color: strokeCol,
               opacity: mapType === 'satellite' ? 0.85 : 0.65,
               weight: 1.75,
-              fillColor: colors.accentPrimary,
+              fillColor: theme.colors.accentPrimary,
               fillOpacity: 0.22,
               interactive: false,
             }
@@ -676,8 +714,12 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         activeIds.add(entry.id);
 
         if (entry.kind === 'cluster') {
-          const html = renderClusterMarkerHtml(entry.items.length);
-          const sig = `cluster:${entry.items.length}`;
+          const html = renderClusterMarkerHtml(
+            entry.items.length,
+            theme.colors,
+            theme.isDark
+          );
+          const sig = `cluster:${entry.items.length}:${theme.isDark}`;
           const existing = leafletMarkersRef.current.get(entry.id);
 
           if (existing) {
@@ -724,7 +766,12 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         const item = entry.item;
         const isSelected = selectedUserId === item.member.userId;
         const zOffset = isSelected ? 400 : item.isCurrentUser ? 300 : 200;
-        const html = renderMemberMarkerHtml(item, isSelected);
+        const html = renderMemberMarkerHtml(
+          item,
+          isSelected,
+          theme.colors,
+          theme.isDark
+        );
         const sig = `${html}:${zOffset}`;
         const existing = leafletMarkersRef.current.get(entry.id);
 
@@ -777,6 +824,8 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
       mapZoomLevel,
       markers,
       selectedUserId,
+      theme.colors,
+      theme.isDark,
       useLeafletMode,
     ]);
 
@@ -794,7 +843,7 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         currentUserLocation.accuracyMeters > 0
       ) {
         const strokeColor =
-          mapType === 'satellite' ? '#FFFFFF' : colors.accentPrimary;
+          mapType === 'satellite' ? '#FFFFFF' : theme.colors.accentPrimary;
         if (!circleRef.current) {
           circleRef.current = new googleNs.maps.Circle({
             map,
@@ -806,7 +855,7 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
             strokeColor,
             strokeOpacity: mapType === 'satellite' ? 0.85 : 0.65,
             strokeWeight: 1.75,
-            fillColor: colors.accentPrimary,
+            fillColor: theme.colors.accentPrimary,
             fillOpacity: 0.22,
           });
         } else {
@@ -906,7 +955,7 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
           const clusterOverlay = new HtmlMarkerOverlay(
             entry.latitude,
             entry.longitude,
-            renderClusterMarkerHtml(entry.items.length),
+            renderClusterMarkerHtml(entry.items.length, theme.colors, theme.isDark),
             25,
             () => {
               const bounds = new googleNs.maps.LatLngBounds();
@@ -932,7 +981,7 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         const overlay = new HtmlMarkerOverlay(
           item.location.latitude,
           item.location.longitude,
-          renderMemberMarkerHtml(item, isSelected),
+          renderMemberMarkerHtml(item, isSelected, theme.colors, theme.isDark),
           isSelected ? 40 : item.isCurrentUser ? 30 : 20,
           () => onSelectMemberRef.current(targetId)
         );
@@ -951,6 +1000,8 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
       markers,
       sdkStatus,
       selectedUserId,
+      theme.colors,
+      theme.isDark,
     ]);
 
     useImperativeHandle(ref, () => ({
@@ -1051,7 +1102,11 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
               width: '100%',
               height: '100%',
               backgroundColor:
-                mapType === 'satellite' ? '#1E2421' : '#F3F1EA',
+                mapType === 'satellite'
+                  ? '#1E2421'
+                  : theme.isDark
+                  ? '#151E19'
+                  : '#F3F1EA',
             },
           })
         ) : (
@@ -1062,14 +1117,22 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
               width: '100%',
               height: '100%',
               backgroundColor:
-                mapType === 'satellite' ? '#1E2421' : '#F3F1EA',
+                mapType === 'satellite'
+                  ? '#1E2421'
+                  : theme.isDark
+                  ? '#151E19'
+                  : '#F3F1EA',
             },
           })
         )}
 
         {tileNetworkWarning ? (
-          <View style={[styles.tileWarningPill, shadows.card]} pointerEvents="none">
-            <Ionicons name="cloud-offline-outline" size={14} color={colors.warning} />
+          <View style={[styles.tileWarningPill, theme.shadows.card]} pointerEvents="none">
+            <Ionicons
+              name="cloud-offline-outline"
+              size={14}
+              color={theme.colors.warning}
+            />
             <Text style={styles.tileWarningText}>
               Map tiles temporarily unavailable — check internet connection
             </Text>
@@ -1082,30 +1145,31 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
 
 InteractiveMap.displayName = 'InteractiveMap';
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: colors.backgroundPrimary,
-    position: 'relative',
-  },
-  tileWarningPill: {
-    position: 'absolute',
-    alignSelf: 'center',
-    bottom: 102,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.backgroundGlass,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.sm + 4,
-    paddingVertical: 6,
-    zIndex: 45,
-  },
-  tileWarningText: {
-    color: colors.textPrimary,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: theme.colors.backgroundPrimary,
+      position: 'relative',
+    },
+    tileWarningPill: {
+      position: 'absolute',
+      alignSelf: 'center',
+      bottom: 102,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: theme.colors.backgroundGlass,
+      borderWidth: 1,
+      borderColor: theme.colors.borderStrong,
+      borderRadius: radius.full,
+      paddingHorizontal: spacing.sm + 4,
+      paddingVertical: 6,
+      zIndex: 45,
+    },
+    tileWarningText: {
+      color: theme.colors.textPrimary,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+  });

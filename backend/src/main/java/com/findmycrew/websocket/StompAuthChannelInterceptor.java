@@ -6,6 +6,7 @@ import com.findmycrew.security.TokenSessionService;
 import com.findmycrew.security.UserPrincipal;
 import com.findmycrew.service.RoomService;
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.JwtException;
 import java.security.Principal;
 import java.util.UUID;
@@ -36,10 +37,10 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     private static final Logger log = LoggerFactory.getLogger(StompAuthChannelInterceptor.class);
 
     private static final Pattern ROOM_TOPIC_PATTERN = Pattern.compile(
-        "^/topic/rooms/([0-9a-fA-F-]{36})/locations$"
+        "^/topic/rooms/([0-9a-fA-F-]{36})/(locations|chat)$"
     );
     private static final Pattern ROOM_APP_PATTERN = Pattern.compile(
-        "^/app/rooms/([0-9a-fA-F-]{36})/location/(update|start|stop)$"
+        "^/app/rooms/([0-9a-fA-F-]{36})/(location/(update|start|stop)|chat/(send|read))$"
     );
 
     private final JwtService jwtService;
@@ -111,8 +112,10 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
                 );
             accessor.setUser(auth);
             log.debug("Authenticated STOMP CONNECT sessionId={} userId={}", accessor.getSessionId(), userId);
+        } catch (ExpiredJwtException ex) {
+            throw new AccessDeniedException("TOKEN_EXPIRED: WebSocket authentication token has expired.");
         } catch (JwtException | IllegalArgumentException | UsernameNotFoundException ex) {
-            throw new AccessDeniedException("Invalid or expired WebSocket authentication token.");
+            throw new AccessDeniedException("INVALID_TOKEN: Invalid WebSocket authentication token.");
         }
     }
 

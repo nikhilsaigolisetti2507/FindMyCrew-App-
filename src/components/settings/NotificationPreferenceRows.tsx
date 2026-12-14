@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -9,9 +9,9 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius, spacing } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
 import { NotificationPreference } from '../../types';
-import { useAuth, useToast } from '../../hooks';
+import { useAuth, useTheme, useToast } from '../../hooks';
 import {
   notificationApiService,
   smartNotificationService,
@@ -21,6 +21,8 @@ import { StatusBadge } from '../common/StatusBadge';
 export const NotificationPreferenceRows: React.FC = () => {
   const { isAuthenticated } = useAuth();
   const { showToast } = useToast();
+  const { theme, colors } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
 
   const [prefs, setPrefs] = useState<NotificationPreference>({
     notificationsEnabled: true,
@@ -219,80 +221,81 @@ export const NotificationPreferenceRows: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
-  wrapper: {
-    marginTop: spacing.xs,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.xs,
-  },
-  headerLabel: {
-    color: colors.textMuted,
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.7,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 4,
-    paddingVertical: spacing.sm + 2,
-  },
-  iconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rowText: {
-    flex: 1,
-  },
-  rowTitle: {
-    color: colors.textPrimary,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  rowDesc: {
-    color: colors.textSecondary,
-    fontSize: 11.5,
-    lineHeight: 16,
-    marginTop: 2,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: colors.divider,
-  },
-  pushFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    paddingTop: spacing.sm + 2,
-  },
-  pushHint: {
-    flex: 1,
-    color: colors.textMuted,
-    fontSize: 11,
-    lineHeight: 15,
-  },
-  pushBtn: {
-    backgroundColor: colors.accentSoft,
-    borderWidth: 1,
-    borderColor: colors.accentPrimary,
-    borderRadius: radius.full,
-    paddingHorizontal: spacing.sm + 4,
-    paddingVertical: 6,
-  },
-  pushBtnText: {
-    color: colors.accentSecondary,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    wrapper: {
+      marginTop: spacing.xs,
+    },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingTop: spacing.sm,
+      paddingBottom: spacing.xs,
+    },
+    headerLabel: {
+      color: theme.colors.textMuted,
+      fontSize: 11,
+      fontWeight: '700',
+      letterSpacing: 0.7,
+    },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm + 4,
+      paddingVertical: spacing.sm + 2,
+    },
+    iconWrap: {
+      width: 36,
+      height: 36,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    rowText: {
+      flex: 1,
+    },
+    rowTitle: {
+      color: theme.colors.textPrimary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    rowDesc: {
+      color: theme.colors.textSecondary,
+      fontSize: 11.5,
+      lineHeight: 16,
+      marginTop: 2,
+    },
+    divider: {
+      height: 1,
+      backgroundColor: theme.colors.divider,
+    },
+    pushFooter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      paddingTop: spacing.sm + 2,
+    },
+    pushHint: {
+      flex: 1,
+      color: theme.colors.textMuted,
+      fontSize: 11,
+      lineHeight: 15,
+    },
+    pushBtn: {
+      backgroundColor: theme.colors.accentSoft,
+      borderWidth: 1,
+      borderColor: theme.colors.accentPrimary,
+      borderRadius: radius.full,
+      paddingHorizontal: spacing.sm + 4,
+      paddingVertical: 6,
+    },
+    pushBtnText: {
+      color: theme.colors.accentSecondary,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+  });

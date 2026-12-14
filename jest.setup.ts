@@ -3,6 +3,10 @@ jest.mock('expo-clipboard', () => ({
   getStringAsync: jest.fn(async () => ''),
 }));
 
+jest.mock('expo-battery', () => ({
+  getBatteryLevelAsync: jest.fn(async () => 0.82),
+}));
+
 jest.mock('expo-linear-gradient', () => {
   const mockReact = require('react');
   const { View } = require('react-native');
@@ -120,6 +124,27 @@ jest.mock('expo-secure-store', () => {
     deleteItemAsync: jest.fn(async (k: string) => {
       store.delete(k);
     }),
+  };
+});
+
+jest.mock('@react-native-async-storage/async-storage', () => {
+  const store = new Map<string, string>();
+  const api = {
+    setItem: jest.fn(async (k: string, v: string) => {
+      store.set(k, v);
+    }),
+    getItem: jest.fn(async (k: string) => store.get(k) ?? null),
+    removeItem: jest.fn(async (k: string) => {
+      store.delete(k);
+    }),
+    clear: jest.fn(async () => {
+      store.clear();
+    }),
+  };
+  return {
+    __esModule: true,
+    default: api,
+    ...api,
   };
 });
 

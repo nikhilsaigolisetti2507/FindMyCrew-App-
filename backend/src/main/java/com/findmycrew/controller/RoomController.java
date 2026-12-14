@@ -2,13 +2,17 @@ package com.findmycrew.controller;
 
 import com.findmycrew.dto.CreateRoomRequest;
 import com.findmycrew.dto.MessageResponseDto;
+import com.findmycrew.dto.RoomActivityEventDto;
 import com.findmycrew.dto.RoomDetailsDto;
 import com.findmycrew.dto.RoomDto;
 import com.findmycrew.dto.RoomMemberDto;
+import com.findmycrew.dto.RoomPrivacyUpdateRequest;
 import com.findmycrew.dto.RoomSharingPreferenceRequest;
 import com.findmycrew.security.UserPrincipal;
 import com.findmycrew.service.LocationService;
+import com.findmycrew.service.RoomActivityService;
 import com.findmycrew.service.RoomService;
+import com.findmycrew.websocket.RoomChatEventPublisher;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.UUID;
@@ -22,6 +26,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -30,10 +35,19 @@ public class RoomController {
 
     private final RoomService roomService;
     private final LocationService locationService;
+    private final RoomChatEventPublisher roomChatEventPublisher;
+    private final RoomActivityService roomActivityService;
 
-    public RoomController(RoomService roomService, LocationService locationService) {
+    public RoomController(
+        RoomService roomService,
+        LocationService locationService,
+        RoomChatEventPublisher roomChatEventPublisher,
+        RoomActivityService roomActivityService
+    ) {
         this.roomService = roomService;
         this.locationService = locationService;
+        this.roomChatEventPublisher = roomChatEventPublisher;
+        this.roomActivityService = roomActivityService;
     }
 
     @PostMapping
@@ -52,6 +66,30 @@ public class RoomController {
                 roomService.getRoomsForUser(principal.getId())
             )
         );
+    }
+
+    @GetMapping("/activity")
+    public ResponseEntity<List<RoomActivityEventDto>> getRecentActivity(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @RequestParam(defaultValue = "20") int limit
+    ) {
+        return ResponseEntity.ok(
+            roomActivityService.getRecentActivityForUser(principal.getId(), limit)
+        );
+    }
+
+    @PatchMapping("/{roomId}/privacy")
+    public ResponseEntity<RoomDto> updateRoomPrivacy(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @PathVariable UUID roomId,
+        @Valid @RequestBody RoomPrivacyUpdateRequest request
+    ) {
+        RoomDto updated = roomService.updateRoomPrivacy(
+            roomId,
+            principal.getId(),
+            Boolean.TRUE.equals(request.requireApproval())
+        );
+        return ResponseEntity.ok(locationService.enrichRoomDtoWithActiveCount(updated));
     }
 
     @GetMapping("/{roomId}")
@@ -93,6 +131,7 @@ public class RoomController {
         @PathVariable UUID roomId
     ) {
         roomService.leaveRoom(roomId, principal.getId());
+        roomChatEventPublisher.publishRoomSystemEvent(roomId, "MEMBER_LEFT_ROOM", principal.getId());
         locationService.handleMemberRemovedFromRoom(roomId, principal.getId(), "MEMBER_LEFT_ROOM");
         return ResponseEntity.ok(new MessageResponseDto("You have left the room."));
     }
@@ -103,6 +142,7 @@ public class RoomController {
         @PathVariable UUID roomId
     ) {
         roomService.deleteRoom(roomId, principal.getId());
+        roomChatEventPublisher.publishRoomSystemEvent(roomId, "ROOM_DELETED", principal.getId());
         locationService.handleRoomDeleted(roomId);
         return ResponseEntity.ok(new MessageResponseDto("Room deleted successfully."));
     }

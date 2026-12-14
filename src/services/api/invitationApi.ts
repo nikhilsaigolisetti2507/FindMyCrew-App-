@@ -2,12 +2,15 @@ import {
   JoinRoomRequest,
   RoomDetailsResponse,
   RoomInvitation,
+  RoomMember,
 } from '../../types';
 import { apiRequest } from './httpClient';
 import {
   BackendRoomInvitationDto,
+  BackendRoomMemberDto,
   mapRoomDetailsDto,
   mapRoomInvitationDto,
+  mapRoomMemberDto,
 } from './roomApi';
 
 export interface CreateInvitationPayload {
@@ -81,10 +84,53 @@ export const invitationApiService = {
     return list.map(mapRoomInvitationDto);
   },
 
+  async acceptIncomingInvitation(invitationId: string): Promise<RoomDetailsResponse> {
+    const raw = await apiRequest<Parameters<typeof mapRoomDetailsDto>[0]>(
+      `/invitations/${invitationId}/accept`,
+      {
+        method: 'POST',
+        authenticated: true,
+        body: {},
+      }
+    );
+    return mapRoomDetailsDto(raw);
+  },
+
   async declineIncomingInvitation(invitationId: string): Promise<void> {
     await apiRequest(`/invitations/${invitationId}/decline`, {
       method: 'POST',
       authenticated: true,
+    });
+  },
+
+  async listPendingJoinRequests(roomId: string): Promise<RoomMember[]> {
+    const raw = await apiRequest<BackendRoomMemberDto[]>(
+      `/rooms/${roomId}/join-requests`,
+      {
+        method: 'GET',
+        authenticated: true,
+      }
+    );
+    return (raw ?? []).map(mapRoomMemberDto);
+  },
+
+  async approveJoinRequest(roomId: string, userId: string): Promise<RoomMember> {
+    const raw = await apiRequest<BackendRoomMemberDto>(
+      `/rooms/${roomId}/join-requests/${userId}/approve`,
+      {
+        method: 'POST',
+        authenticated: true,
+        body: {},
+      }
+    );
+    return mapRoomMemberDto(raw);
+  },
+
+  async declineJoinRequest(roomId: string, userId: string): Promise<void> {
+    await apiRequest(`/rooms/${roomId}/join-requests/${userId}/decline`, {
+      method: 'POST',
+      authenticated: true,
+      body: {},
     });
   },
 };

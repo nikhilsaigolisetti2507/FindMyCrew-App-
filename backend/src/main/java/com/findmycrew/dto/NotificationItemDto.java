@@ -1,6 +1,5 @@
 package com.findmycrew.dto;
 
-import com.findmycrew.model.NotificationEventType;
 import com.findmycrew.model.UserNotification;
 import java.time.Instant;
 
@@ -13,14 +12,17 @@ public record NotificationItemDto(
     String type,
     String eventType,
     String relatedRoomId,
+    String relatedInvitationId,
+    String relatedUserId,
+    String actionStatus,
     String actorName
 ) {
     public static NotificationItemDto from(UserNotification n) {
         String category = switch (n.getEventType()) {
-            case ROOM_INVITATION -> "INVITE";
-            case MEMBER_JOINED, MEMBER_LEFT, MEMBER_REMOVED -> "ROOM";
+            case ROOM_INVITATION, JOIN_REQUEST -> "INVITE";
+            case MEMBER_JOINED, MEMBER_LEFT, MEMBER_REMOVED, JOIN_APPROVED, JOIN_DECLINED -> "ROOM";
             case SHARING_STARTED, SHARING_STOPPED -> "PRIVACY";
-            case MEMBER_EXTENDED_OFFLINE, LOCATION_RECOVERED_AFTER_SYNC -> "SYSTEM";
+            case MEMBER_EXTENDED_OFFLINE, LOCATION_RECOVERED_AFTER_SYNC, LOW_SIGNAL_ALERT -> "SYSTEM";
         };
         return new NotificationItemDto(
             n.getId().toString(),
@@ -31,6 +33,9 @@ public record NotificationItemDto(
             category,
             n.getEventType().name(),
             n.getRoom() != null ? n.getRoom().getId().toString() : null,
+            n.getRelatedInvitationId() != null ? n.getRelatedInvitationId().toString() : null,
+            n.getRelatedUserId() != null ? n.getRelatedUserId().toString() : null,
+            n.getActionStatus(),
             n.getActor() != null ? n.getActor().getFullName() : null
         );
     }

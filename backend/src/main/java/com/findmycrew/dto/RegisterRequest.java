@@ -29,6 +29,19 @@ public record RegisterRequest(
     @Pattern(regexp = "^#[0-9a-fA-F]{6}$", message = "Avatar color must be a 6-digit hex color.")
     String avatarColor,
 
-    String profileImageUrl
+    String profileImageUrl,
+
+    Boolean termsAccepted
 ) {
+
+    public RegisterRequest(
+        String fullName,
+        String username,
+        String email,
+        String password,
+        String avatarColor,
+        String profileImageUrl
+    ) {
+        this(fullName, username, email, password, avatarColor, profileImageUrl, null);
+    }
 }

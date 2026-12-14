@@ -3,7 +3,9 @@ package com.findmycrew.service;
 import com.findmycrew.dto.CreateInvitationRequest;
 import com.findmycrew.dto.JoinRoomRequest;
 import com.findmycrew.dto.RoomDetailsDto;
+import com.findmycrew.dto.RoomDto;
 import com.findmycrew.dto.RoomInvitationDto;
+import com.findmycrew.dto.RoomMemberDto;
 import com.findmycrew.exception.BadRequestException;
 import com.findmycrew.exception.ConflictException;
 import com.findmycrew.exception.ForbiddenException;
@@ -39,8 +41,10 @@ public class InvitationService {
     private final RoomRepository roomRepository;
     private final UserRepository userRepository;
     private final RoomService roomService;
+    private final RoomChatService roomChatService;
     private final InviteCodeGenerator inviteCodeGenerator;
     private final NotificationService notificationService;
+    private final RoomActivityService roomActivityService;
 
     public InvitationService(
         RoomInvitationRepository invitationRepository,
@@ -48,16 +52,20 @@ public class InvitationService {
         RoomRepository roomRepository,
         UserRepository userRepository,
         RoomService roomService,
+        RoomChatService roomChatService,
         InviteCodeGenerator inviteCodeGenerator,
-        NotificationService notificationService
+        NotificationService notificationService,
+        RoomActivityService roomActivityService
     ) {
         this.invitationRepository = invitationRepository;
         this.roomMemberRepository = roomMemberRepository;
         this.roomRepository = roomRepository;
         this.userRepository = userRepository;
         this.roomService = roomService;
+        this.roomChatService = roomChatService;
         this.inviteCodeGenerator = inviteCodeGenerator;
         this.notificationService = notificationService;
+        this.roomActivityService = roomActivityService;
     }
 
     @Transactional
@@ -112,7 +120,12 @@ public class InvitationService {
         }
 
         if (invitedUser != null) {
-            notificationService.notifyRoomInvitation(room, invitedUser, requesterMember.getUser());
+            notificationService.notifyRoomInvitation(
+                room,
+                invitedUser,
+                requesterMember.getUser(),
+                saved.getId()
+            );
         }
 
         log.info("Created invitation id={} roomId={} byUserId={}", saved.getId(), roomId, requesterId);
@@ -229,6 +242,12 @@ public class InvitationService {
                     "You are already a member of \"" + room.getRoomName() + "\"."
                 );
             }
+            if (existing.getMembershipStatus() == MembershipStatus.PENDING) {
+                throw new ConflictException(
+                    "JOIN_REQUEST_PENDING",
+                    "Your request to join \"" + room.getRoomName() + "\" is waiting for host approval."
+                );
+            }
         }
 
         User user = userRepository.findById(requesterId)
@@ -242,6 +261,35 @@ public class InvitationService {
             currentCount % RoomService.MARKER_PALETTE.size()
         );
 
+        boolean directlyInvitedUser = invitation.getInvitedUser() != null
+            && invitation.getInvitedUser().getId().equals(requesterId);
+
+        if (room.isRequireApproval() && !directlyInvitedUser) {
+            RoomMember pendingMember = existingMemberOpt.orElseGet(RoomMember::new);
+            pendingMember.setRoom(room);
+            pendingMember.setUser(user);
+            pendingMember.setRole(RoomRole.MEMBER);
+            pendingMember.setMembershipStatus(MembershipStatus.PENDING);
+            pendingMember.setMarkerColor(assignedColor);
+            pendingMember.setJoinedAt(Instant.now());
+            roomMemberRepository.save(pendingMember);
+
+            List<RoomMember> admins = roomMemberRepository
+                .findAllByRoomIdAndStatusWithUser(room.getId(), MembershipStatus.ACTIVE)
+                .stream()
+                .filter(m -> m.getRole() == RoomRole.ADMIN)
+                .toList();
+            notificationService.notifyJoinRequest(room, user, admins);
+
+            log.info("Join request queued for approval userId={} roomId={}", requesterId, room.getId());
+            return new RoomDetailsDto(
+                RoomDto.from(room, RoomRole.MEMBER, currentCount, 0, false),
+                List.of(),
+                List.of(),
+                "PENDING_APPROVAL"
+            );
+        }
+
         RoomMember member = existingMemberOpt.orElseGet(RoomMember::new);
         member.setRoom(room);
         member.setUser(user);
@@ -250,6 +298,7 @@ public class InvitationService {
         member.setMarkerColor(assignedColor);
         member.setJoinedAt(Instant.now());
         roomMemberRepository.save(member);
+        roomChatService.initializeMemberReadBaseline(room, user);
 
         int nextUsage = invitation.getUsageCount() + 1;
         invitation.setUsageCount(nextUsage);
@@ -257,9 +306,100 @@ public class InvitationService {
             invitation.setStatus(InvitationStatus.FULL);
         }
         invitationRepository.save(invitation);
+        notificationService.markInvitationAction(requesterId, invitation.getId(), "ACCEPTED");
+        roomActivityService.recordEvent(
+            room,
+            user,
+            "MEMBER_JOINED",
+            user.getFullName() + " joined " + room.getRoomName(),
+            "Joined via invite code",
+            null,
+            null
+        );
 
         log.info("User id={} joined room id={} via code={}", requesterId, room.getId(), normalizedCode);
         return roomService.getRoomDetails(room.getId(), requesterId);
+    }
+
+    @Transactional
+    public RoomDetailsDto acceptIncomingInvitation(UUID invitationId, UUID requesterId) {
+        RoomInvitation invitation = invitationRepository.findById(invitationId)
+            .orElseThrow(() -> new ResourceNotFoundException("INVITATION_NOT_FOUND", "Invitation not found."));
+        if (invitation.getInvitedUser() == null
+            || !invitation.getInvitedUser().getId().equals(requesterId)) {
+            throw new ForbiddenException("FORBIDDEN", "You can only accept invitations sent to you.");
+        }
+        RoomDetailsDto details = joinRoomByCode(requesterId, new JoinRoomRequest(invitation.getInvitationCode()));
+        notificationService.markInvitationAction(requesterId, invitationId, "ACCEPTED");
+        return details;
+    }
+
+    @Transactional(readOnly = true)
+    public List<RoomMemberDto> listPendingJoinRequests(UUID roomId, UUID adminId) {
+        roomService.requireActiveRoom(roomId);
+        roomService.requireAdminMembership(roomId, adminId);
+        return roomMemberRepository
+            .findAllByRoomIdAndStatusWithUser(roomId, MembershipStatus.PENDING)
+            .stream()
+            .map(RoomMemberDto::from)
+            .toList();
+    }
+
+    @Transactional
+    public RoomMemberDto approveJoinRequest(UUID roomId, UUID targetUserId, UUID adminId) {
+        Room room = roomService.requireActiveRoom(roomId);
+        RoomMember adminMember = roomService.requireAdminMembership(roomId, adminId);
+        RoomMember pending = roomMemberRepository
+            .findByRoomIdAndUserId(roomId, targetUserId)
+            .filter(rm -> rm.getMembershipStatus() == MembershipStatus.PENDING)
+            .orElseThrow(() -> new ResourceNotFoundException("JOIN_REQUEST_NOT_FOUND", "Pending join request not found."));
+
+        User targetUser = pending.getUser();
+        User adminUser = adminMember.getUser();
+
+        int currentCount = (int) roomMemberRepository.countByRoomIdAndMembershipStatus(
+            roomId,
+            MembershipStatus.ACTIVE
+        );
+        String assignedColor = RoomService.MARKER_PALETTE.get(
+            currentCount % RoomService.MARKER_PALETTE.size()
+        );
+
+        pending.setMembershipStatus(MembershipStatus.ACTIVE);
+        pending.setRole(RoomRole.MEMBER);
+        pending.setMarkerColor(assignedColor);
+        pending.setJoinedAt(Instant.now());
+        RoomMember saved = roomMemberRepository.save(pending);
+        roomChatService.initializeMemberReadBaseline(room, targetUser);
+        notificationService.markJoinRequestAction(roomId, targetUserId, "APPROVED");
+        notificationService.notifyJoinApproved(room, targetUser, adminUser);
+        roomActivityService.recordEvent(
+            room,
+            targetUser,
+            "MEMBER_JOINED",
+            targetUser.getFullName() + " joined " + room.getRoomName(),
+            "Approved by " + adminUser.getFullName(),
+            null,
+            null
+        );
+        return RoomMemberDto.from(saved);
+    }
+
+    @Transactional
+    public void declineJoinRequest(UUID roomId, UUID targetUserId, UUID adminId) {
+        Room room = roomService.requireActiveRoom(roomId);
+        RoomMember adminMember = roomService.requireAdminMembership(roomId, adminId);
+        RoomMember pending = roomMemberRepository
+            .findByRoomIdAndUserId(roomId, targetUserId)
+            .filter(rm -> rm.getMembershipStatus() == MembershipStatus.PENDING)
+            .orElseThrow(() -> new ResourceNotFoundException("JOIN_REQUEST_NOT_FOUND", "Pending join request not found."));
+
+        User targetUser = pending.getUser();
+        User adminUser = adminMember.getUser();
+        pending.setMembershipStatus(MembershipStatus.REMOVED);
+        roomMemberRepository.save(pending);
+        notificationService.markJoinRequestAction(roomId, targetUserId, "DECLINED");
+        notificationService.notifyJoinDeclined(room, targetUser, adminUser);
     }
 
     @Transactional(readOnly = true)
@@ -289,5 +429,6 @@ public class InvitationService {
         }
         invitation.setStatus(InvitationStatus.REVOKED);
         invitationRepository.save(invitation);
+        notificationService.markInvitationAction(requesterId, invitationId, "DECLINED");
     }
 }

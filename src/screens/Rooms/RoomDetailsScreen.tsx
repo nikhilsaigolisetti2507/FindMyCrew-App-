@@ -25,7 +25,8 @@ import {
   StatCard,
   StatusBadge,
 } from '../../components';
-import { colors, radius, shadows, spacing, typography } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { RoomMember, RootStackParamList } from '../../types';
 import {
   useAuth,
@@ -41,6 +42,8 @@ import { MOCK_CURRENT_USER } from '../../mock';
 type Props = NativeStackScreenProps<RootStackParamList, 'RoomDetails'>;
 
 export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const { roomId } = route.params;
   const { user } = useAuth();
   const {
@@ -161,7 +164,7 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
       <ScreenContainer>
         <AppHeader title="Room Details" />
         <View style={{ paddingVertical: spacing.xxl, alignItems: 'center', gap: spacing.sm }}>
-          <ActivityIndicator size="small" color={colors.accentSecondary} />
+          <ActivityIndicator size="small" color={theme.colors.accentSecondary} />
           <Text style={styles.sectionHint}>Loading room details and members...</Text>
         </View>
       </ScreenContainer>
@@ -299,7 +302,7 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         <RefreshControl
           refreshing={isLoadingDetails}
           onRefresh={loadDetails}
-          tintColor={colors.accentSecondary}
+          tintColor={theme.colors.accentSecondary}
         />
       }
     >
@@ -330,7 +333,7 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
       ) : null}
 
       {/* Room Hero Card */}
-      <View style={[styles.heroCard, shadows.card]}>
+      <View style={[styles.heroCard, theme.shadows.card]}>
         <View style={styles.heroTop}>
           <View
             style={[
@@ -346,11 +349,16 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
           <View style={styles.heroInfo}>
             <View style={styles.nameBadgeRow}>
               <Text style={styles.roomName}>{room.name}</Text>
-              {isAdmin ? (
-                <StatusBadge label="Admin" tone="accent" icon="shield-checkmark" />
-              ) : (
-                <StatusBadge label="Member" tone="neutral" />
-              )}
+              <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                {room.requireApproval ? (
+                  <StatusBadge label="Approval" tone="warning" icon="lock-closed-outline" />
+                ) : null}
+                {isAdmin ? (
+                  <StatusBadge label="Admin" tone="accent" icon="shield-checkmark" />
+                ) : (
+                  <StatusBadge label="Member" tone="neutral" />
+                )}
+              </View>
             </View>
             <Text style={styles.roomDesc}>{room.description}</Text>
             <Text style={[styles.sectionHint, { marginTop: 6 }]} numberOfLines={1}>
@@ -370,7 +378,7 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
             <Text style={styles.codeStripValue}>{room.inviteCode}</Text>
           </View>
           <View style={styles.copyChip}>
-            <Ionicons name="copy-outline" size={15} color={colors.accentSecondary} />
+            <Ionicons name="copy-outline" size={15} color={theme.colors.accentSecondary} />
             <Text style={styles.copyChipText}>Copy</Text>
           </View>
         </TouchableOpacity>
@@ -396,6 +404,13 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
             style={{ flex: 1.15 }}
           />
         </View>
+        <SecondaryButton
+          title="Open Crew Chat"
+          icon="chatbubbles-outline"
+          variant="default"
+          onPress={() => navigation.navigate('RoomChat', { roomId: room.id })}
+          style={{ marginTop: spacing.sm + 2 }}
+        />
       </View>
 
       {/* Stats Row */}
@@ -404,21 +419,35 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
           label="Total Members"
           value={members.length}
           icon="people-outline"
-          accentColor={colors.accentPrimary}
+          accentColor={theme.colors.accentPrimary}
         />
         <StatCard
           label="Active Sharing"
           value={activeCount}
           icon="radio-outline"
-          accentColor={colors.success}
+          accentColor={theme.colors.success}
         />
         <StatCard
           label="Offline"
           value={offlineCount}
           icon="moon-outline"
-          accentColor={colors.textMuted}
+          accentColor={theme.colors.textMuted}
         />
       </View>
+
+      {/* Admin Privacy & Pending Join Requests */}
+      {isAdmin
+        ? React.createElement(
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            require('../../components/rooms/RoomJoinRequestsCard')
+              .RoomJoinRequestsCard,
+            {
+              room,
+              isAdmin,
+              onUpdated: loadDetails,
+            }
+          )
+        : null}
 
       {/* Members List */}
       <View style={styles.sectionHeader}>
@@ -463,13 +492,13 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         <TouchableWithoutFeedback onPress={() => setSelectedMember(null)}>
           <View style={styles.modalBackdrop}>
             <TouchableWithoutFeedback>
-              <View style={[styles.sheetCard, shadows.floating]}>
+              <View style={[styles.sheetCard, theme.shadows.floating]}>
                 <View style={styles.sheetHeader}>
                   <Text style={styles.sheetTitle}>
                     {selectedMember?.user.fullName ?? 'Manage Member'}
                   </Text>
                   <TouchableOpacity onPress={() => setSelectedMember(null)}>
-                    <Ionicons name="close" size={22} color={colors.textSecondary} />
+                    <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
                   </TouchableOpacity>
                 </View>
                 <Text style={[styles.adminInfoText, { marginBottom: spacing.md }]}>
@@ -530,11 +559,11 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         <TouchableWithoutFeedback onPress={() => setSettingsSheetOpen(false)}>
           <View style={styles.modalBackdrop}>
             <TouchableWithoutFeedback>
-              <View style={[styles.sheetCard, shadows.floating]}>
+              <View style={[styles.sheetCard, theme.shadows.floating]}>
                 <View style={styles.sheetHeader}>
                   <Text style={styles.sheetTitle}>Room Settings</Text>
                   <TouchableOpacity onPress={() => setSettingsSheetOpen(false)}>
-                    <Ionicons name="close" size={22} color={colors.textSecondary} />
+                    <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
                   </TouchableOpacity>
                 </View>
 
@@ -542,11 +571,11 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
                   <Ionicons
                     name="shield-checkmark"
                     size={18}
-                    color={colors.accentSecondary}
+                    color={theme.colors.accentSecondary}
                   />
                   <Text style={styles.adminInfoText}>
                     Room Admin:{' '}
-                    <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>
+                    <Text style={{ color: theme.colors.textPrimary, fontWeight: '700' }}>
                       {adminMember?.user.fullName ?? 'Creator'}
                     </Text>
                   </Text>
@@ -562,7 +591,7 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
                     <View style={{ flex: 1, paddingRight: spacing.sm }}>
                       <Text
                         style={{
-                          color: colors.textPrimary,
+                          color: theme.colors.textPrimary,
                           fontSize: 13,
                           fontWeight: '700',
                         }}
@@ -580,10 +609,10 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
                         handleToggleRoomLocationSharing(nextVal)
                       }
                       trackColor={{
-                        false: colors.borderStrong,
-                        true: colors.accentPrimary,
+                        false: theme.colors.borderStrong,
+                        true: theme.colors.accentPrimary,
                       }}
-                      thumbColor={colors.white}
+                      thumbColor={theme.colors.white}
                       accessibilityLabel="Toggle room location sharing"
                     />
                   </View>
@@ -679,152 +708,153 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
   );
 };
 
-const styles = StyleSheet.create({
-  banner: {
-    marginBottom: spacing.md,
-  },
-  heroCard: {
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.lg,
-    marginBottom: spacing.md,
-  },
-  heroTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.md,
-  },
-  roomIconBox: {
-    width: 60,
-    height: 60,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  heroInfo: {
-    flex: 1,
-  },
-  nameBadgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    flexWrap: 'wrap',
-  },
-  roomName: {
-    ...typography.h2,
-    flex: 1,
-  },
-  roomDesc: {
-    ...typography.caption,
-    marginTop: 4,
-    lineHeight: 19,
-  },
-  codeStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.backgroundPrimary,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 12,
-    marginVertical: spacing.md + 2,
-  },
-  codeStripLabel: {
-    color: colors.textMuted,
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.8,
-  },
-  codeStripValue: {
-    color: colors.textPrimary,
-    fontSize: 18,
-    fontWeight: '800',
-    letterSpacing: 1.8,
-    marginTop: 2,
-  },
-  copyChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: colors.accentSoft,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: radius.full,
-  },
-  copyChipText: {
-    color: colors.accentSecondary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  primaryActionsRow: {
-    flexDirection: 'row',
-    gap: spacing.sm + 2,
-  },
-  statsRow: {
-    flexDirection: 'row',
-    gap: spacing.sm + 2,
-    marginBottom: spacing.lg,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.sm + 4,
-  },
-  sectionTitle: {
-    ...typography.h3,
-  },
-  sectionHint: {
-    color: colors.textMuted,
-    fontSize: 12,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: colors.backgroundOverlay,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: spacing.lg,
-  },
-  sheetCard: {
-    width: '100%',
-    maxWidth: 420,
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.lg,
-  },
-  sheetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.md,
-  },
-  sheetTitle: {
-    ...typography.h2,
-  },
-  adminInfoBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    backgroundColor: colors.backgroundPrimary,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-  },
-  adminInfoText: {
-    color: colors.textSecondary,
-    fontSize: 13,
-  },
-  sheetActions: {
-    gap: spacing.sm + 2,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    banner: {
+      marginBottom: spacing.md,
+    },
+    heroCard: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.xl,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      padding: spacing.lg,
+      marginBottom: spacing.md,
+    },
+    heroTop: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: spacing.md,
+    },
+    roomIconBox: {
+      width: 60,
+      height: 60,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    heroInfo: {
+      flex: 1,
+    },
+    nameBadgeRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      flexWrap: 'wrap',
+    },
+    roomName: {
+      ...theme.typography.h2,
+      flex: 1,
+    },
+    roomDesc: {
+      ...theme.typography.caption,
+      marginTop: 4,
+      lineHeight: 19,
+    },
+    codeStrip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      backgroundColor: theme.colors.backgroundSecondary,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.borderStrong,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 12,
+      marginVertical: spacing.md + 2,
+    },
+    codeStripLabel: {
+      color: theme.colors.textMuted,
+      fontSize: 10,
+      fontWeight: '700',
+      letterSpacing: 0.8,
+    },
+    codeStripValue: {
+      color: theme.colors.textPrimary,
+      fontSize: 18,
+      fontWeight: '800',
+      letterSpacing: 1.8,
+      marginTop: 2,
+    },
+    copyChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      backgroundColor: theme.colors.accentSoft,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: radius.full,
+    },
+    copyChipText: {
+      color: theme.colors.accentSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    primaryActionsRow: {
+      flexDirection: 'row',
+      gap: spacing.sm + 2,
+    },
+    statsRow: {
+      flexDirection: 'row',
+      gap: spacing.sm + 2,
+      marginBottom: spacing.lg,
+    },
+    sectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: spacing.sm + 4,
+    },
+    sectionTitle: {
+      ...theme.typography.h3,
+    },
+    sectionHint: {
+      color: theme.colors.textMuted,
+      fontSize: 12,
+    },
+    modalBackdrop: {
+      flex: 1,
+      backgroundColor: theme.colors.backgroundOverlay,
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: spacing.lg,
+    },
+    sheetCard: {
+      width: '100%',
+      maxWidth: 420,
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.xl,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      padding: spacing.lg,
+    },
+    sheetHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: spacing.md,
+    },
+    sheetTitle: {
+      ...theme.typography.h2,
+    },
+    adminInfoBox: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      backgroundColor: theme.colors.backgroundSecondary,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      padding: spacing.md,
+      marginBottom: spacing.md,
+    },
+    adminInfoText: {
+      color: theme.colors.textSecondary,
+      fontSize: 13,
+    },
+    sheetActions: {
+      gap: spacing.sm + 2,
+    },
+  });

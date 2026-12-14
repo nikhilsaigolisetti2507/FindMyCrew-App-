@@ -119,6 +119,9 @@ public class RateLimitingFilter extends OncePerRequestFilter {
     }
 
     private LimitRule resolveRule(String path) {
+        if (path.equals("/api/auth/refresh")) {
+            return new LimitRule("auth-refresh", Math.max(60, securityProperties.getAuthRequestsPerMinute() * 2));
+        }
         if (path.startsWith("/api/auth/") && !path.equals("/api/auth/logout")) {
             return new LimitRule("auth", securityProperties.getAuthRequestsPerMinute());
         }

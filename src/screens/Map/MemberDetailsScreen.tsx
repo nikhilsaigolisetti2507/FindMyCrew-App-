@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -13,7 +13,8 @@ import {
   SecondaryButton,
   StatusBadge,
 } from '../../components';
-import { colors, radius, shadows, spacing, typography } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { RootStackParamList } from '../../types';
 import {
   useAuth,
@@ -42,6 +43,8 @@ type Props = NativeStackScreenProps<RootStackParamList, 'MemberDetails'>;
 
 export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
   const { roomId, memberId } = route.params;
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const { user } = useAuth();
   const { getRoomById, getRoomMembers, fetchRoomDetails } = useCrew();
   const {
@@ -89,7 +92,7 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
       <ScreenContainer>
         <AppHeader title="Member Details" />
         <View style={{ paddingVertical: spacing.xxl, alignItems: 'center', gap: spacing.sm }}>
-          <ActivityIndicator size="small" color={colors.accentSecondary} />
+          <ActivityIndicator size="small" color={theme.colors.accentSecondary} />
           <Text style={styles.detailLabel}>Loading member telemetry...</Text>
         </View>
       </ScreenContainer>
@@ -246,7 +249,7 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         style={styles.banner}
       />
 
-      <View style={[styles.profileCard, shadows.card]}>
+      <View style={[styles.profileCard, theme.shadows.card]}>
         <Avatar
           initials={member.user.avatarInitials}
           color={member.user.avatarColor}
@@ -295,7 +298,7 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         </Text>
 
         <View style={styles.detailRow}>
-          <Ionicons name="location-outline" size={18} color={colors.accentSecondary} />
+          <Ionicons name="location-outline" size={18} color={theme.colors.accentSecondary} />
           <View style={styles.detailText}>
             <Text style={styles.detailLabel}>Location Status</Text>
             <Text style={styles.detailValue}>
@@ -317,7 +320,7 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         </View>
 
         <View style={styles.detailRow}>
-          <Ionicons name="compass-outline" size={18} color={colors.accentSecondary} />
+          <Ionicons name="compass-outline" size={18} color={theme.colors.accentSecondary} />
           <View style={styles.detailText}>
             <Text style={styles.detailLabel}>Latitude</Text>
             <Text style={styles.detailValue}>
@@ -329,7 +332,7 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         </View>
 
         <View style={styles.detailRow}>
-          <Ionicons name="globe-outline" size={18} color={colors.accentSecondary} />
+          <Ionicons name="globe-outline" size={18} color={theme.colors.accentSecondary} />
           <View style={styles.detailText}>
             <Text style={styles.detailLabel}>Longitude</Text>
             <Text style={styles.detailValue}>
@@ -341,7 +344,7 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         </View>
 
         <View style={styles.detailRow}>
-          <Ionicons name="locate-outline" size={18} color={colors.accentSecondary} />
+          <Ionicons name="locate-outline" size={18} color={theme.colors.accentSecondary} />
           <View style={styles.detailText}>
             <Text style={styles.detailLabel}>GPS Accuracy</Text>
             <Text style={styles.detailValue}>
@@ -355,7 +358,7 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         </View>
 
         <View style={styles.detailRow}>
-          <Ionicons name="speedometer-outline" size={18} color={colors.accentSecondary} />
+          <Ionicons name="speedometer-outline" size={18} color={theme.colors.accentSecondary} />
           <View style={styles.detailText}>
             <Text style={styles.detailLabel}>Current Speed</Text>
             <Text style={styles.detailValue}>
@@ -365,7 +368,7 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         </View>
 
         <View style={styles.detailRow}>
-          <Ionicons name="analytics-outline" size={18} color={colors.accentSecondary} />
+          <Ionicons name="analytics-outline" size={18} color={theme.colors.accentSecondary} />
           <View style={styles.detailText}>
             <Text style={styles.detailLabel}>Altitude</Text>
             <Text style={styles.detailValue}>
@@ -374,8 +377,21 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
           </View>
         </View>
 
+        <View style={styles.detailRow}>
+          <Ionicons name="battery-half-outline" size={18} color={theme.colors.accentSecondary} />
+          <View style={styles.detailText}>
+            <Text style={styles.detailLabel}>Device Battery & Area</Text>
+            <Text style={styles.detailValue}>
+              {typeof remoteDto?.batteryLevel === 'number'
+                ? `${Math.round(remoteDto.batteryLevel)}%`
+                : 'Battery unknown'}
+              {remoteDto?.placeLabel ? ` • ${remoteDto.placeLabel}` : ''}
+            </Text>
+          </View>
+        </View>
+
         <View style={[styles.detailRow, { borderBottomWidth: 0, paddingBottom: 0 }]}>
-          <Ionicons name="time-outline" size={18} color={colors.accentSecondary} />
+          <Ionicons name="time-outline" size={18} color={theme.colors.accentSecondary} />
           <View style={styles.detailText}>
             <Text style={styles.detailLabel}>Last Updated</Text>
             <Text style={styles.detailValue}>
@@ -415,70 +431,71 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
   );
 };
 
-const styles = StyleSheet.create({
-  banner: {
-    marginBottom: spacing.md,
-  },
-  accuracyBanner: {
-    marginBottom: spacing.md,
-  },
-  profileCard: {
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.lg,
-    alignItems: 'center',
-    marginBottom: spacing.md,
-  },
-  name: {
-    ...typography.h1,
-    marginTop: spacing.md,
-  },
-  username: {
-    ...typography.caption,
-    marginTop: 2,
-  },
-  badgeRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    marginTop: spacing.md,
-  },
-  infoCard: {
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.lg,
-    marginBottom: spacing.lg,
-  },
-  cardHeading: {
-    ...typography.h3,
-    marginBottom: spacing.md,
-  },
-  detailRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.md,
-    paddingVertical: spacing.sm + 4,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.divider,
-  },
-  detailText: {
-    flex: 1,
-  },
-  detailLabel: {
-    color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  detailValue: {
-    color: colors.textPrimary,
-    fontSize: 14,
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  actionsWrap: {
-    gap: spacing.sm + 2,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    banner: {
+      marginBottom: spacing.md,
+    },
+    accuracyBanner: {
+      marginBottom: spacing.md,
+    },
+    profileCard: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.xl,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      padding: spacing.lg,
+      alignItems: 'center',
+      marginBottom: spacing.md,
+    },
+    name: {
+      ...theme.typography.h1,
+      marginTop: spacing.md,
+    },
+    username: {
+      ...theme.typography.caption,
+      marginTop: 2,
+    },
+    badgeRow: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+      marginTop: spacing.md,
+    },
+    infoCard: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.xl,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      padding: spacing.lg,
+      marginBottom: spacing.lg,
+    },
+    cardHeading: {
+      ...theme.typography.h3,
+      marginBottom: spacing.md,
+    },
+    detailRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: spacing.md,
+      paddingVertical: spacing.sm + 4,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.colors.divider,
+    },
+    detailText: {
+      flex: 1,
+    },
+    detailLabel: {
+      color: theme.colors.textMuted,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    detailValue: {
+      color: theme.colors.textPrimary,
+      fontSize: 14,
+      fontWeight: '600',
+      marginTop: 2,
+    },
+    actionsWrap: {
+      gap: spacing.sm + 2,
+    },
+  });

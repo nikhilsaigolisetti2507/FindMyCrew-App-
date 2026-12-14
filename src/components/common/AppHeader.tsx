@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import { colors, spacing, typography } from '../../theme';
+import { AppTheme, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { IconButton } from '../buttons';
 
 interface AppHeaderProps {
@@ -20,6 +21,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   rightSlot,
 }) => {
   const navigation = useNavigation();
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
 
   const handleBack = () => {
     if (onBackPress) {
@@ -56,33 +59,34 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
-  container: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: spacing.sm + 4,
-    gap: spacing.sm,
-  },
-  left: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 4,
-  },
-  titleBlock: {
-    flex: 1,
-  },
-  title: {
-    ...typography.h2,
-  },
-  subtitle: {
-    ...typography.caption,
-    marginTop: 2,
-  },
-  right: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    container: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingVertical: spacing.sm + 4,
+      gap: spacing.sm,
+    },
+    left: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm + 4,
+    },
+    titleBlock: {
+      flex: 1,
+    },
+    title: {
+      ...theme.typography.h2,
+    },
+    subtitle: {
+      ...theme.typography.caption,
+      marginTop: 2,
+    },
+    right: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+  });

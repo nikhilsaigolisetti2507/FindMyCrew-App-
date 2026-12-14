@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   StyleSheet,
   Text,
@@ -9,7 +9,8 @@ import {
   ViewStyle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius, spacing, typography } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 
 interface AppTextInputProps extends TextInputProps {
   label?: string;
@@ -31,14 +32,16 @@ export const AppTextInput: React.FC<AppTextInputProps> = ({
   multiline,
   ...rest
 }) => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const [focused, setFocused] = useState(false);
   const [passwordHidden, setPasswordHidden] = useState(isPassword);
 
   const borderColor = error
-    ? colors.danger
+    ? theme.colors.danger
     : focused
-    ? colors.accentPrimary
-    : colors.borderSubtle;
+    ? theme.colors.accentPrimary
+    : theme.colors.borderSubtle;
 
   return (
     <View style={[styles.container, containerStyle]}>
@@ -57,16 +60,16 @@ export const AppTextInput: React.FC<AppTextInputProps> = ({
             size={18}
             color={
               error
-                ? colors.danger
+                ? theme.colors.danger
                 : focused
-                ? colors.accentSecondary
-                : colors.textMuted
+                ? theme.colors.accentSecondary
+                : theme.colors.textMuted
             }
             style={[styles.leftIcon, multiline && styles.leftIconMultiline]}
           />
         ) : null}
         <TextInput
-          placeholderTextColor={colors.textMuted}
+          placeholderTextColor={theme.colors.textMuted}
           secureTextEntry={isPassword ? passwordHidden : false}
           onFocus={(e) => {
             setFocused(true);
@@ -94,14 +97,14 @@ export const AppTextInput: React.FC<AppTextInputProps> = ({
             <Ionicons
               name={passwordHidden ? 'eye-outline' : 'eye-off-outline'}
               size={20}
-              color={colors.textSecondary}
+              color={theme.colors.textSecondary}
             />
           </TouchableOpacity>
         ) : null}
       </View>
       {error ? (
         <View style={styles.errorRow}>
-          <Ionicons name="alert-circle" size={14} color={colors.danger} />
+          <Ionicons name="alert-circle" size={14} color={theme.colors.danger} />
           <Text style={styles.errorText}>{error}</Text>
         </View>
       ) : helperText ? (
@@ -111,65 +114,67 @@ export const AppTextInput: React.FC<AppTextInputProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
-  container: {
-    marginBottom: spacing.md,
-  },
-  label: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    fontWeight: '600',
-    marginBottom: spacing.xs + 2,
-  },
-  inputWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.backgroundSecondary,
-    borderWidth: 1.5,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    minHeight: 52,
-  },
-  focusedWrapper: {
-    backgroundColor: colors.backgroundElevated,
-  },
-  multilineWrapper: {
-    alignItems: 'flex-start',
-    paddingVertical: spacing.sm + 4,
-    minHeight: 96,
-  },
-  leftIcon: {
-    marginRight: spacing.sm + 2,
-  },
-  leftIconMultiline: {
-    marginTop: 4,
-  },
-  input: {
-    flex: 1,
-    color: colors.textPrimary,
-    fontSize: 15,
-    paddingVertical: 12,
-  },
-  multilineInput: {
-    paddingVertical: 0,
-    textAlignVertical: 'top',
-    minHeight: 72,
-  },
-  errorRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginTop: 6,
-  },
-  errorText: {
-    color: colors.danger,
-    fontSize: 12,
-    fontWeight: '500',
-    flex: 1,
-  },
-  helperText: {
-    color: colors.textMuted,
-    fontSize: 12,
-    marginTop: 6,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    container: {
+      marginBottom: spacing.md,
+    },
+    label: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      fontWeight: '600',
+      marginBottom: spacing.xs + 2,
+    },
+    inputWrapper: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1,
+      borderRadius: radius.md,
+      paddingHorizontal: spacing.gutterMd,
+      minHeight: 48,
+    },
+    focusedWrapper: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1.5,
+    },
+    multilineWrapper: {
+      alignItems: 'flex-start',
+      paddingVertical: spacing.sm + 4,
+      minHeight: 96,
+    },
+    leftIcon: {
+      marginRight: spacing.sm + 2,
+    },
+    leftIconMultiline: {
+      marginTop: 4,
+    },
+    input: {
+      flex: 1,
+      color: theme.colors.textPrimary,
+      fontSize: 15,
+      paddingVertical: 12,
+    },
+    multilineInput: {
+      paddingVertical: 0,
+      textAlignVertical: 'top',
+      minHeight: 72,
+    },
+    errorRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      marginTop: 6,
+    },
+    errorText: {
+      color: theme.colors.danger,
+      fontSize: 12,
+      fontWeight: '500',
+      flex: 1,
+    },
+    helperText: {
+      color: theme.colors.textMuted,
+      fontSize: 12,
+      marginTop: 6,
+    },
+  });

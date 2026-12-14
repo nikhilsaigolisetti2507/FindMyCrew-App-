@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { PresenceStatus } from '../../types';
-import { colors, radius } from '../../theme';
+import { AppTheme, radius } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 
 interface AvatarProps {
   initials: string;
@@ -20,6 +21,16 @@ export const Avatar: React.FC<AvatarProps> = ({
   presenceStatus,
   ringColor,
 }) => {
+  const { theme, colors } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+  const [imageLoaded, setImageLoaded] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => {
+    setImageLoaded(false);
+    setImageFailed(false);
+  }, [imageUrl]);
+
   const statusColor =
     presenceStatus === 'ONLINE'
       ? colors.success
@@ -41,19 +52,33 @@ export const Avatar: React.FC<AvatarProps> = ({
           height: size,
           borderRadius: radius.full,
           backgroundColor: color,
-          borderColor: ringColor ?? colors.white,
+          borderColor: ringColor ?? colors.backgroundCard,
           borderWidth: ringColor ? 2.5 : 2,
         },
       ]}
     >
-      {imageUrl ? (
+      {!imageUrl || imageFailed || !imageLoaded ? (
+        <Text style={[styles.initials, { fontSize }]}>{initials}</Text>
+      ) : null}
+      {imageUrl && !imageFailed ? (
         <Image
           source={{ uri: imageUrl }}
-          style={{ width: size - 4, height: size - 4, borderRadius: radius.full }}
+          onLoad={() => setImageLoaded(true)}
+          onError={() => {
+            setImageFailed(true);
+            setImageLoaded(false);
+          }}
+          style={[
+            styles.imageOverlay,
+            {
+              width: size - 4,
+              height: size - 4,
+              borderRadius: radius.full,
+              opacity: imageLoaded ? 1 : 0,
+            },
+          ]}
         />
-      ) : (
-        <Text style={[styles.initials, { fontSize }]}>{initials}</Text>
-      )}
+      ) : null}
       {statusColor ? (
         <View
           style={[
@@ -70,23 +95,27 @@ export const Avatar: React.FC<AvatarProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
-  wrapper: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  initials: {
-    color: colors.white,
-    fontWeight: '800',
-    letterSpacing: 0.3,
-  },
-  statusDot: {
-    position: 'absolute',
-    bottom: -1,
-    right: -1,
-    borderRadius: radius.full,
-    borderWidth: 2,
-    borderColor: colors.white,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    wrapper: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      position: 'relative',
+    },
+    initials: {
+      color: theme.colors.white,
+      fontWeight: '800',
+      letterSpacing: 0.3,
+    },
+    imageOverlay: {
+      position: 'absolute',
+    },
+    statusDot: {
+      position: 'absolute',
+      bottom: -1,
+      right: -1,
+      borderRadius: radius.full,
+      borderWidth: 2,
+      borderColor: theme.colors.backgroundPrimary,
+    },
+  });

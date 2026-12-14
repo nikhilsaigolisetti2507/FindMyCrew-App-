@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius, spacing } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 
 type BadgeTone = 'success' | 'warning' | 'neutral' | 'accent' | 'danger';
 
@@ -11,43 +12,45 @@ interface StatusBadgeProps {
   icon?: keyof typeof Ionicons.glyphMap;
 }
 
-const TONE_MAP: Record<
-  BadgeTone,
-  { bg: string; border: string; text: string }
-> = {
-  success: {
-    bg: colors.successSoft,
-    border: '#C5DEC9',
-    text: colors.onSuccessSoft,
-  },
-  warning: {
-    bg: colors.warningSoft,
-    border: '#EAD2AD',
-    text: colors.onWarningSoft,
-  },
-  accent: {
-    bg: colors.accentSoft,
-    border: '#C9D8C9',
-    text: colors.onPrimarySoft,
-  },
-  danger: {
-    bg: colors.dangerSoft,
-    border: '#E5BEBE',
-    text: colors.onDangerSoft,
-  },
-  neutral: {
-    bg: colors.backgroundElevated,
-    border: colors.borderSubtle,
-    text: colors.textSecondary,
-  },
-};
+function getToneMap(
+  colors: AppTheme['colors']
+): Record<BadgeTone, { bg: string; border: string; text: string }> {
+  return {
+    success: {
+      bg: colors.successSoft,
+      border: colors.successBorder,
+      text: colors.onSuccessSoft,
+    },
+    warning: {
+      bg: colors.warningSoft,
+      border: colors.warningBorder,
+      text: colors.onWarningSoft,
+    },
+    accent: {
+      bg: colors.accentSoft,
+      border: colors.accentBorder,
+      text: colors.onPrimarySoft,
+    },
+    danger: {
+      bg: colors.dangerSoft,
+      border: colors.dangerBorder,
+      text: colors.onDangerSoft,
+    },
+    neutral: {
+      bg: colors.backgroundElevated,
+      border: colors.borderSubtle,
+      text: colors.textSecondary,
+    },
+  };
+}
 
 export const StatusBadge: React.FC<StatusBadgeProps> = ({
   label,
   tone = 'neutral',
   icon,
 }) => {
-  const palette = TONE_MAP[tone];
+  const { colors } = useTheme();
+  const palette = useMemo(() => getToneMap(colors)[tone], [colors, tone]);
 
   return (
     <View

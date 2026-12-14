@@ -12,16 +12,17 @@ import { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import {
+  Avatar,
   EmptyState,
   MockBanner,
   PrimaryButton,
-  RoomCard,
   ScreenContainer,
   SearchInput,
   SecondaryButton,
   StatusBadge,
 } from '../../components';
-import { colors, radius, spacing, typography } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { MainTabParamList, RootStackParamList } from '../../types';
 import { useAuth, useCrew, useToast } from '../../hooks';
 import { getApiErrorBannerTitle } from '../../services';
@@ -34,6 +35,8 @@ type RoomsNavProp = CompositeNavigationProp<
 >;
 
 export const RoomsListScreen: React.FC = () => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const navigation = useNavigation<RoomsNavProp>();
   const { user } = useAuth();
   const {
@@ -90,31 +93,42 @@ export const RoomsListScreen: React.FC = () => {
           onRefresh={() => {
             refreshRooms();
           }}
-          tintColor={colors.accentSecondary}
+          tintColor={theme.colors.accentPrimary}
         />
       }
     >
+      {/* Page Header + Join / Create Pill Actions */}
       <View style={styles.header}>
-        <View>
-          <Text style={styles.title}>Crew Rooms</Text>
-          <Text style={styles.subtitle}>
-            Manage private groups and pending invitations
-          </Text>
-        </View>
+        <Text style={styles.title}>Your rooms</Text>
         <View style={styles.headerBtns}>
           <TouchableOpacity
-            onPress={() => navigation.navigate('JoinRoom')}
-            style={styles.iconPill}
+            onPress={() =>
+              navigation.navigate('CreateJoinRoom', { initialTab: 'join' })
+            }
+            style={styles.joinPillBtn}
+            accessibilityRole="button"
             accessibilityLabel="Join room"
+            testID="rooms-join-btn"
           >
-            <Ionicons name="enter-outline" size={18} color={colors.accentSecondary} />
+            <Ionicons
+              name="qr-code-outline"
+              size={16}
+              color={theme.colors.onSecondary}
+            />
+            <Text style={styles.joinPillText}>Join</Text>
           </TouchableOpacity>
+
           <TouchableOpacity
-            onPress={() => navigation.navigate('CreateRoom')}
-            style={[styles.iconPill, styles.createPill]}
+            onPress={() =>
+              navigation.navigate('CreateJoinRoom', { initialTab: 'create' })
+            }
+            style={styles.createPillBtn}
+            accessibilityRole="button"
             accessibilityLabel="Create room"
+            testID="rooms-create-btn"
           >
-            <Ionicons name="add" size={20} color={colors.onPrimary} />
+            <Ionicons name="add" size={17} color={theme.colors.onPrimary} />
+            <Text style={styles.createPillText}>Create</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -135,18 +149,11 @@ export const RoomsListScreen: React.FC = () => {
           {pendingInvites.map((invite) => (
             <View key={invite.id} style={styles.inviteCard}>
               <View style={styles.inviteTop}>
-                <View
-                  style={[
-                    styles.inviteIcon,
-                    { backgroundColor: `${invite.roomAccentColor}22` },
-                  ]}
-                >
-                  <Ionicons
-                    name={invite.roomIconName}
-                    size={22}
-                    color={invite.roomAccentColor}
-                  />
-                </View>
+                <Avatar
+                  initials={invite.roomName.slice(0, 2).toUpperCase()}
+                  color={invite.roomAccentColor}
+                  size={44}
+                />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.inviteRoomName}>{invite.roomName}</Text>
                   <Text style={styles.inviteMeta}>
@@ -182,7 +189,7 @@ export const RoomsListScreen: React.FC = () => {
         </View>
 
         {roomsError ? (
-          <View style={{ marginBottom: spacing.md, gap: spacing.sm }}>
+          <View style={styles.errorStack}>
             <MockBanner
               tone="warning"
               title={getApiErrorBannerTitle(roomsError, 'Unable to Load Rooms')}
@@ -200,8 +207,8 @@ export const RoomsListScreen: React.FC = () => {
         ) : null}
 
         {isLoadingRooms && rooms.length === 0 ? (
-          <View style={{ paddingVertical: spacing.xl, alignItems: 'center', gap: spacing.sm }}>
-            <ActivityIndicator size="small" color={colors.accentSecondary} />
+          <View style={styles.loadingState}>
+            <ActivityIndicator size="small" color={theme.colors.accentPrimary} />
             <Text style={styles.subtitle}>Loading your crew rooms...</Text>
           </View>
         ) : filteredRooms.length === 0 ? (
@@ -215,117 +222,301 @@ export const RoomsListScreen: React.FC = () => {
             }
             actionLabel={query ? 'Clear Search' : 'Create a Room'}
             onAction={() =>
-              query ? setQuery('') : navigation.navigate('CreateRoom')
+              query
+                ? setQuery('')
+                : navigation.navigate('CreateJoinRoom', { initialTab: 'create' })
             }
             secondaryActionLabel={query ? undefined : 'Join a Room'}
             onSecondaryAction={
-              query ? undefined : () => navigation.navigate('JoinRoom')
+              query
+                ? undefined
+                : () =>
+                    navigation.navigate('CreateJoinRoom', { initialTab: 'join' })
             }
           />
         ) : (
-          filteredRooms.map((room) => (
-            <RoomCard
-              key={room.id}
-              room={room}
-              isAdmin={
+          <View style={styles.roomsCard}>
+            {filteredRooms.map((room, idx) => {
+              const isHost =
                 room.currentUserRole === 'ADMIN' ||
-                room.createdByUserId === activeUser.id
-              }
-              onViewRoom={() =>
-                navigation.navigate('RoomDetails', { roomId: room.id })
-              }
-              onOpenMap={() =>
-                navigation.navigate('MapTab', { roomId: room.id })
-              }
-            />
-          ))
+                room.createdByUserId === activeUser.id;
+              return (
+                <React.Fragment key={room.id}>
+                  {idx > 0 ? <View style={styles.divider} /> : null}
+                  <TouchableOpacity
+                    activeOpacity={0.85}
+                    onPress={() =>
+                      navigation.navigate('RoomDetails', { roomId: room.id })
+                    }
+                    style={styles.roomRow}
+                    testID={`rooms-item-${room.id}`}
+                  >
+                    <View style={styles.roomTopRow}>
+                      <View style={styles.roomLeft}>
+                        <Avatar
+                          initials={room.name.slice(0, 2).toUpperCase()}
+                          color={room.accentColor}
+                          size={48}
+                        />
+                        <View style={styles.roomTitleWrap}>
+                          <View style={styles.roomNameRow}>
+                            <Text style={styles.roomName} numberOfLines={1}>
+                              {room.name}
+                            </Text>
+                            {isHost ? (
+                              <Ionicons
+                                name="star"
+                                size={14}
+                                color={theme.colors.accentOrange}
+                                accessibilityLabel="You are host"
+                              />
+                            ) : null}
+                          </View>
+                          <Text style={styles.roomMeta} numberOfLines={1}>
+                            {room.memberCount}{' '}
+                            {room.memberCount === 1 ? 'member' : 'members'} ·{' '}
+                            {room.activeMemberCount} online ·{' '}
+                            {room.requireApproval
+                              ? 'Approval'
+                              : 'Private'}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <TouchableOpacity
+                        onPress={() =>
+                          navigation.navigate('MapTab', { roomId: room.id })
+                        }
+                        style={styles.mapCircleBtn}
+                        accessibilityRole="button"
+                        accessibilityLabel={`View ${room.name} on map`}
+                      >
+                        <Ionicons
+                          name="map-outline"
+                          size={18}
+                          color={theme.colors.onSecondary}
+                        />
+                      </TouchableOpacity>
+                    </View>
+
+                    <View style={styles.roomBottomRow}>
+                      <Text style={styles.roomActivityText} numberOfLines={1}>
+                        {room.latestActivitySummary
+                          ? `${room.latestActivitySummary} · ${formatRelativeTime(
+                              room.latestActivityAt ?? room.createdAt
+                            )}`
+                          : room.description || `Code ${room.inviteCode}`}
+                      </Text>
+
+                      <View style={styles.roomLinksRow}>
+                        <TouchableOpacity
+                          onPress={() =>
+                            navigation.navigate('InviteFriends', {
+                              roomId: room.id,
+                            })
+                          }
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.linkPrimary}>Invite</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() =>
+                            navigation.navigate('RoomDetails', {
+                              roomId: room.id,
+                            })
+                          }
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.linkMuted}>Settings</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  </TouchableOpacity>
+                </React.Fragment>
+              );
+            })}
+          </View>
         )}
       </View>
     </ScreenContainer>
   );
 };
 
-const styles = StyleSheet.create({
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: spacing.md,
-  },
-  title: {
-    ...typography.h1,
-  },
-  subtitle: {
-    ...typography.caption,
-    marginTop: 2,
-  },
-  headerBtns: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  iconPill: {
-    width: 42,
-    height: 42,
-    borderRadius: radius.md,
-    backgroundColor: colors.backgroundSecondary,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  createPill: {
-    backgroundColor: colors.accentPrimary,
-    borderColor: colors.accentPrimary,
-  },
-  searchBar: {
-    marginBottom: spacing.lg,
-  },
-  section: {
-    marginBottom: spacing.lg,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: spacing.sm + 4,
-  },
-  sectionTitle: {
-    ...typography.h3,
-  },
-  inviteCard: {
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    padding: spacing.md,
-    marginBottom: spacing.sm + 4,
-    gap: spacing.md,
-  },
-  inviteTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 4,
-  },
-  inviteIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  inviteRoomName: {
-    color: colors.textPrimary,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  inviteMeta: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  inviteActions: {
-    flexDirection: 'row',
-    gap: spacing.sm + 2,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingTop: spacing.xs,
+      paddingBottom: spacing.md,
+    },
+    title: {
+      ...theme.typography.h1,
+    },
+    subtitle: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+    },
+    headerBtns: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    joinPillBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      paddingHorizontal: spacing.gutterMd,
+      paddingVertical: spacing.sm,
+      borderRadius: radius.md,
+      backgroundColor: theme.colors.secondarySurface,
+    },
+    joinPillText: {
+      ...theme.typography.labelMd,
+      color: theme.colors.onSecondary,
+    },
+    createPillBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      paddingHorizontal: spacing.gutterMd,
+      paddingVertical: spacing.sm,
+      borderRadius: radius.md,
+      backgroundColor: theme.colors.accentPrimary,
+    },
+    createPillText: {
+      ...theme.typography.labelMd,
+      color: theme.colors.onPrimary,
+    },
+    searchBar: {
+      marginBottom: spacing.md,
+    },
+    section: {
+      marginBottom: spacing.lg,
+    },
+    sectionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      marginBottom: spacing.sm + 2,
+    },
+    sectionTitle: {
+      ...theme.typography.labelMd,
+      color: theme.colors.textSecondary,
+      textTransform: 'uppercase',
+    },
+    errorStack: {
+      marginBottom: spacing.md,
+      gap: spacing.sm,
+    },
+    loadingState: {
+      paddingVertical: spacing.xl,
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    roomsCard: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      paddingHorizontal: spacing.md,
+    },
+    divider: {
+      height: 1,
+      backgroundColor: theme.colors.divider,
+    },
+    roomRow: {
+      paddingVertical: spacing.md,
+      gap: spacing.sm + 2,
+    },
+    roomTopRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.gutterMd,
+    },
+    roomLeft: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.gutterMd,
+    },
+    roomTitleWrap: {
+      flex: 1,
+      gap: 2,
+    },
+    roomNameRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs + 2,
+    },
+    roomName: {
+      ...theme.typography.h3,
+      flexShrink: 1,
+    },
+    roomMeta: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      fontVariant: ['tabular-nums'],
+    },
+    mapCircleBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: radius.full,
+      backgroundColor: theme.colors.secondarySurface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    roomBottomRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingLeft: 60,
+      gap: spacing.sm,
+    },
+    roomActivityText: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      flex: 1,
+    },
+    roomLinksRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+    },
+    linkPrimary: {
+      ...theme.typography.labelMd,
+      color: theme.colors.accentPrimary,
+    },
+    linkMuted: {
+      ...theme.typography.labelMd,
+      color: theme.colors.textSecondary,
+    },
+    inviteCard: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      padding: spacing.md,
+      marginBottom: spacing.sm + 2,
+      gap: spacing.md,
+    },
+    inviteTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.gutterMd,
+    },
+    inviteRoomName: {
+      ...theme.typography.h3,
+    },
+    inviteMeta: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      marginTop: 2,
+    },
+    inviteActions: {
+      flexDirection: 'row',
+      gap: spacing.sm + 2,
+    },
+  });

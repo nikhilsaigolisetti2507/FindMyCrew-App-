@@ -69,6 +69,12 @@ public class UserLatestLocation {
     @Column(name = "is_buffered", nullable = false)
     private boolean buffered = false;
 
+    @Column(name = "battery_level")
+    private Integer batteryLevel;
+
+    @Column(name = "place_label", length = 160)
+    private String placeLabel;
+
     @PrePersist
     protected void onCreate() {
         if (this.serverReceivedAt == null) {
@@ -86,6 +92,7 @@ public class UserLatestLocation {
         this.deviceTimestamp = null;
         this.sharingEnabled = false;
         this.buffered = false;
+        this.placeLabel = null;
         this.serverReceivedAt = serverNow;
         this.updateSequence += 1;
     }
@@ -192,5 +199,21 @@ public class UserLatestLocation {
 
     public void setBuffered(boolean buffered) {
         this.buffered = buffered;
+    }
+
+    public Integer getBatteryLevel() {
+        return batteryLevel;
+    }
+
+    public void setBatteryLevel(Integer batteryLevel) {
+        this.batteryLevel = batteryLevel;
+    }
+
+    public String getPlaceLabel() {
+        return placeLabel;
+    }
+
+    public void setPlaceLabel(String placeLabel) {
+        this.placeLabel = placeLabel;
     }
 }

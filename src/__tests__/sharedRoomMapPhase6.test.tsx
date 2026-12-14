@@ -736,7 +736,8 @@ describe('Phase 6 Shared Real-Time Room Map & Multi-Member Display', () => {
       expect(view.getByLabelText('Map marker for Sofia Cruz')).toBeTruthy();
     });
 
-    // Switch to Weekend Hike room -> isolates strictly to Weekend Hike members (Zoe visible, Liam/Sofia gone)
+    // Switch to Weekend Hike room via Room Switcher pill -> isolates strictly to Weekend Hike members (Zoe visible, Liam/Sofia gone)
+    await fireEvent.press(view.getByTestId('map-room-switcher-pill'));
     await fireEvent.press(view.getByText('Weekend Hike'));
     await waitFor(() => {
       expect(view.getByLabelText('Map marker for Zoe Park')).toBeTruthy();

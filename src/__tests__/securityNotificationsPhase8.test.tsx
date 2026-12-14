@@ -578,9 +578,9 @@ describe('Phase 8: Security, Token Rotation, Smart Notifications & Room Privacy'
     expect((RoomCard as { $$typeof?: symbol }).$$typeof).toBe(memoSymbol);
     expect((MemberMarkerPin as { $$typeof?: symbol }).$$typeof).toBe(memoSymbol);
 
-    expect(colors.backgroundPrimary).toBe('#F8F7F2');
-    expect(colors.accentPrimary).toBe('#789579');
-    expect(colors.accentSecondary).toBe('#2D402E');
-    expect(colors.success).toBe('#4F8460');
+    expect(colors.backgroundPrimary).toBe('#FAF9F6');
+    expect(colors.accentPrimary).toBe('#2B2D2F');
+    expect(colors.accentSecondary).toBe('#2B2D2F');
+    expect(colors.success).toBe('#2E7D4F');
   });
 });

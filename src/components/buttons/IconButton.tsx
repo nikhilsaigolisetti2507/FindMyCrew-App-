@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, TouchableOpacity, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius, shadows } from '../../theme';
+import { AppTheme, radius } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 
 interface IconButtonProps {
   icon: keyof typeof Ionicons.glyphMap;
@@ -20,12 +21,17 @@ export const IconButton: React.FC<IconButtonProps> = ({
   onPress,
   size = 44,
   iconSize = 20,
-  color = colors.textPrimary,
-  backgroundColor = colors.backgroundSecondary,
+  color,
+  backgroundColor,
   accessibilityLabel,
   style,
   testID,
 }) => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+  const resolvedColor = color ?? theme.colors.textPrimary;
+  const resolvedBg = backgroundColor ?? theme.colors.backgroundCard;
+
   return (
     <TouchableOpacity
       activeOpacity={0.8}
@@ -35,26 +41,27 @@ export const IconButton: React.FC<IconButtonProps> = ({
       accessibilityLabel={accessibilityLabel}
       style={[
         styles.button,
-        shadows.card,
+        theme.shadows.card,
         {
           width: size,
           height: size,
           borderRadius: radius.full,
-          backgroundColor,
+          backgroundColor: resolvedBg,
         },
         style,
       ]}
     >
-      <Ionicons name={icon} size={iconSize} color={color} />
+      <Ionicons name={icon} size={iconSize} color={resolvedColor} />
     </TouchableOpacity>
   );
 };
 
-const styles = StyleSheet.create({
-  button: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    button: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+    },
+  });

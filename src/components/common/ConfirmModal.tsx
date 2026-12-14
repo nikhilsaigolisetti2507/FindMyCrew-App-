@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Modal, StyleSheet, Text, TouchableWithoutFeedback, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius, shadows, spacing, typography } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { PrimaryButton, SecondaryButton } from '../buttons';
 
 interface ConfirmModalProps {
@@ -27,6 +28,8 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   onConfirm,
   onCancel,
 }) => {
+  const { theme, colors, shadows } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const accent = destructive ? colors.danger : colors.accentSecondary;
 
   return (
@@ -83,48 +86,49 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: colors.backgroundOverlay,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.lg,
-  },
-  card: {
-    width: '100%',
-    maxWidth: 400,
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.lg,
-    alignItems: 'center',
-  },
-  iconCircle: {
-    width: 56,
-    height: 56,
-    borderRadius: radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: spacing.md,
-  },
-  title: {
-    ...typography.h2,
-    textAlign: 'center',
-    marginBottom: spacing.sm,
-  },
-  message: {
-    ...typography.body,
-    textAlign: 'center',
-    marginBottom: spacing.lg,
-  },
-  actions: {
-    flexDirection: 'row',
-    width: '100%',
-    gap: spacing.sm + 4,
-  },
-  actionBtn: {
-    flex: 1,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      backgroundColor: theme.colors.backgroundOverlay,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: spacing.lg,
+    },
+    card: {
+      width: '100%',
+      maxWidth: 400,
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      padding: spacing.lg,
+      alignItems: 'center',
+    },
+    iconCircle: {
+      width: 56,
+      height: 56,
+      borderRadius: radius.full,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: spacing.md,
+    },
+    title: {
+      ...theme.typography.h2,
+      textAlign: 'center',
+      marginBottom: spacing.sm,
+    },
+    message: {
+      ...theme.typography.body,
+      textAlign: 'center',
+      marginBottom: spacing.lg,
+    },
+    actions: {
+      flexDirection: 'row',
+      width: '100%',
+      gap: spacing.sm + 4,
+    },
+    actionBtn: {
+      flex: 1,
+    },
+  });

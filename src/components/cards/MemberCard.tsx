@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Location, RoomMember } from '../../types';
-import { colors, radius, spacing, typography } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { Avatar } from '../common/Avatar';
 import { StatusBadge } from '../common/StatusBadge';
 import { formatRelativeTime, getPresenceLabel } from '../../utils';
@@ -20,6 +21,9 @@ export const MemberCard: React.FC<MemberCardProps> = React.memo(({
   isCurrentUser = false,
   onPress,
 }) => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+
   const tone =
     member.presenceStatus === 'ONLINE'
       ? 'success'
@@ -79,7 +83,7 @@ export const MemberCard: React.FC<MemberCardProps> = React.memo(({
           <Ionicons
             name="chevron-forward"
             size={16}
-            color={colors.textMuted}
+            color={theme.colors.textMuted}
             style={styles.chevron}
           />
         ) : null}
@@ -88,41 +92,42 @@ export const MemberCard: React.FC<MemberCardProps> = React.memo(({
   );
 });
 
-const styles = StyleSheet.create({
-  card: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.backgroundSecondary,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.md - 2,
-    marginBottom: spacing.sm + 2,
-    gap: spacing.sm + 4,
-  },
-  content: {
-    flex: 1,
-  },
-  nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    flexWrap: 'wrap',
-  },
-  name: {
-    ...typography.bodyMedium,
-    fontWeight: '700',
-  },
-  subline: {
-    ...typography.caption,
-    fontSize: 12,
-    marginTop: 3,
-  },
-  rightCol: {
-    alignItems: 'flex-end',
-    gap: 6,
-  },
-  chevron: {
-    marginRight: 2,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    card: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      padding: spacing.md - 2,
+      marginBottom: spacing.sm + 2,
+      gap: spacing.sm + 4,
+    },
+    content: {
+      flex: 1,
+    },
+    nameRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      flexWrap: 'wrap',
+    },
+    name: {
+      ...theme.typography.bodyMedium,
+      fontWeight: '700',
+    },
+    subline: {
+      ...theme.typography.caption,
+      fontSize: 12,
+      marginTop: 3,
+    },
+    rightCol: {
+      alignItems: 'flex-end',
+      gap: 6,
+    },
+    chevron: {
+      marginRight: 2,
+    },
+  });

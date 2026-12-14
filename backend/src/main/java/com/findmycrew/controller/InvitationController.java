@@ -72,10 +72,12 @@ public class InvitationController {
         @Valid @RequestBody JoinRoomRequest request
     ) {
         RoomDetailsDto details = invitationService.joinRoomByCode(principal.getId(), request);
-        locationService.broadcastUserJoinedRoom(
-            principal.getId(),
-            UUID.fromString(details.room().id())
-        );
+        if ("JOINED".equals(details.membershipOutcome())) {
+            locationService.broadcastUserJoinedRoom(
+                principal.getId(),
+                UUID.fromString(details.room().id())
+            );
+        }
         return ResponseEntity.ok(details);
     }
 
@@ -86,6 +88,21 @@ public class InvitationController {
         return ResponseEntity.ok(invitationService.listIncomingInvitations(principal.getId()));
     }
 
+    @PostMapping("/invitations/{invitationId}/accept")
+    public ResponseEntity<RoomDetailsDto> acceptIncomingInvitation(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @PathVariable UUID invitationId
+    ) {
+        RoomDetailsDto details = invitationService.acceptIncomingInvitation(invitationId, principal.getId());
+        if ("JOINED".equals(details.membershipOutcome())) {
+            locationService.broadcastUserJoinedRoom(
+                principal.getId(),
+                UUID.fromString(details.room().id())
+            );
+        }
+        return ResponseEntity.ok(details);
+    }
+
     @PostMapping("/invitations/{invitationId}/decline")
     public ResponseEntity<MessageResponseDto> declineIncomingInvitation(
         @AuthenticationPrincipal UserPrincipal principal,
@@ -93,5 +110,34 @@ public class InvitationController {
     ) {
         invitationService.declineIncomingInvitation(invitationId, principal.getId());
         return ResponseEntity.ok(new MessageResponseDto("Invitation declined."));
+    }
+
+    @GetMapping("/rooms/{roomId}/join-requests")
+    public ResponseEntity<List<com.findmycrew.dto.RoomMemberDto>> listPendingJoinRequests(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @PathVariable UUID roomId
+    ) {
+        return ResponseEntity.ok(invitationService.listPendingJoinRequests(roomId, principal.getId()));
+    }
+
+    @PostMapping("/rooms/{roomId}/join-requests/{userId}/approve")
+    public ResponseEntity<com.findmycrew.dto.RoomMemberDto> approveJoinRequest(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @PathVariable UUID roomId,
+        @PathVariable UUID userId
+    ) {
+        var approved = invitationService.approveJoinRequest(roomId, userId, principal.getId());
+        locationService.broadcastUserJoinedRoom(userId, roomId);
+        return ResponseEntity.ok(approved);
+    }
+
+    @PostMapping("/rooms/{roomId}/join-requests/{userId}/decline")
+    public ResponseEntity<MessageResponseDto> declineJoinRequest(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @PathVariable UUID roomId,
+        @PathVariable UUID userId
+    ) {
+        invitationService.declineJoinRequest(roomId, userId, principal.getId());
+        return ResponseEntity.ok(new MessageResponseDto("Join request declined."));
     }
 }

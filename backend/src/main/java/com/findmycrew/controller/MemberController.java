@@ -6,6 +6,7 @@ import com.findmycrew.dto.UpdateMemberRoleRequest;
 import com.findmycrew.security.UserPrincipal;
 import com.findmycrew.service.LocationService;
 import com.findmycrew.service.MemberService;
+import com.findmycrew.websocket.RoomChatEventPublisher;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.UUID;
@@ -25,10 +26,16 @@ public class MemberController {
 
     private final MemberService memberService;
     private final LocationService locationService;
+    private final RoomChatEventPublisher roomChatEventPublisher;
 
-    public MemberController(MemberService memberService, LocationService locationService) {
+    public MemberController(
+        MemberService memberService,
+        LocationService locationService,
+        RoomChatEventPublisher roomChatEventPublisher
+    ) {
         this.memberService = memberService;
         this.locationService = locationService;
+        this.roomChatEventPublisher = roomChatEventPublisher;
     }
 
     @GetMapping
@@ -46,6 +53,7 @@ public class MemberController {
         @PathVariable UUID userId
     ) {
         memberService.removeMember(roomId, userId, principal.getId());
+        roomChatEventPublisher.publishRoomSystemEvent(roomId, "MEMBER_REMOVED", userId);
         locationService.handleMemberRemovedFromRoom(roomId, userId, "MEMBER_REMOVED");
         return ResponseEntity.ok(new MessageResponseDto("Member removed from room."));
     }

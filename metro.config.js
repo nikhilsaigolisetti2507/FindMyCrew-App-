@@ -3,6 +3,12 @@ const { getDefaultConfig } = require('expo/metro-config');
 
 const config = getDefaultConfig(__dirname);
 
+if (config.resolver && Array.isArray(config.resolver.assetExts)) {
+  if (!config.resolver.assetExts.includes('wasm')) {
+    config.resolver.assetExts.push('wasm');
+  }
+}
+
 const BACKEND_HOST = process.env.BACKEND_PROXY_HOST || '127.0.0.1';
 const BACKEND_PORT = Number(process.env.BACKEND_PROXY_PORT || 8080);
 

@@ -596,3 +596,7 @@ export function useLocationContext(): LocationContextValue {
   }
   return ctx;
 }
+
+export function useOptionalLocationContext(): LocationContextValue | undefined {
+  return useContext(LocationContext);
+}

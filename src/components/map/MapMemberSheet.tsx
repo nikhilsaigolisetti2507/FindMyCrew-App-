@@ -16,7 +16,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Location, RoomMember } from '../../types';
-import { colors, radius, shadows, spacing, typography } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { Avatar } from '../common/Avatar';
 import { StatusBadge } from '../common/StatusBadge';
 import {
@@ -108,6 +109,36 @@ function getMemberBadgeTone(
   return member.isSharingLocation && loc ? 'success' : 'neutral';
 }
 
+function computeDistanceAwayLabel(
+  origin?: Location,
+  target?: Location
+): string | null {
+  if (!origin || !target) return null;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(target.latitude - origin.latitude);
+  const dLon = toRad(target.longitude - origin.longitude);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(origin.latitude)) *
+      Math.cos(toRad(target.latitude)) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  const meters = 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  if (!Number.isFinite(meters) || meters < 15) return 'Nearby';
+  if (meters < 1000) return `${Math.round(meters)} m away`;
+  return `${(meters / 1000).toFixed(1)} km away`;
+}
+
+function getBatteryToneColor(
+  level: number | null | undefined,
+  theme: AppTheme
+): string {
+  if (typeof level !== 'number') return theme.colors.textSecondary;
+  if (level <= 20) return theme.colors.danger;
+  if (level <= 45) return theme.colors.warning;
+  return theme.colors.success;
+}
+
 export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
   roomName,
   members,
@@ -125,8 +156,22 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
   onInspectMember,
   onHeightChange,
 }) => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const { height: windowHeight } = useWindowDimensions();
   const dragOffsetY = useRef(new Animated.Value(0)).current;
+  // Optional navigation context so standalone component tests work without NavigationContainer.
+  const navContext = React.useMemo(() => {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      return require('@react-navigation/native').NavigationContext ?? null;
+    } catch {
+      return null;
+    }
+  }, []);
+  const navigation = React.useContext(
+    navContext ?? React.createContext<any>(undefined)
+  ) as { navigate?: (screen: string, params?: Record<string, unknown>) => void } | undefined;
 
   const isExpandedRef = useRef(isExpanded);
   isExpandedRef.current = isExpanded;
@@ -233,31 +278,59 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
     [onHeightChange]
   );
 
-  const renderGpsTelemetryPills = (loc: Location) => {
+  const renderGpsTelemetryPills = (loc: Location, showDistance = false) => {
     const accuracyClass = classifyGpsAccuracy(loc.accuracyMeters);
     const accuracyLabel = getAccuracyDescription(accuracyClass);
+    const distanceLabel = showDistance
+      ? computeDistanceAwayLabel(currentUserDeviceLocation, loc)
+      : null;
     return (
       <View style={styles.telemetryRow}>
+        {distanceLabel ? (
+          <View style={[styles.telemetryPill, styles.accentTelemetryPill]}>
+            <Ionicons name="navigate-outline" size={12} color={theme.colors.accentSecondary} />
+            <Text style={[styles.telemetryText, { color: theme.colors.accentSecondary }]}>
+              {distanceLabel}
+            </Text>
+          </View>
+        ) : null}
+        {typeof loc.batteryLevel === 'number' ? (
+          <View style={styles.telemetryPill}>
+            <Ionicons
+              name={loc.batteryLevel <= 20 ? 'battery-dead-outline' : 'battery-half-outline'}
+              size={12}
+              color={getBatteryToneColor(loc.batteryLevel, theme)}
+            />
+            <Text
+              style={[
+                styles.telemetryText,
+                { color: getBatteryToneColor(loc.batteryLevel, theme) },
+              ]}
+            >
+              {Math.round(loc.batteryLevel)}% battery
+            </Text>
+          </View>
+        ) : null}
         <View style={styles.telemetryPill}>
-          <Ionicons name="compass-outline" size={12} color={colors.textSecondary} />
+          <Ionicons name="compass-outline" size={12} color={theme.colors.textSecondary} />
           <Text style={styles.telemetryText}>
             Lat {formatLatitude(loc.latitude, 5)} • Lng {formatLongitude(loc.longitude, 5)}
           </Text>
         </View>
         <View style={styles.telemetryPill}>
-          <Ionicons name="locate-outline" size={12} color={colors.textSecondary} />
+          <Ionicons name="locate-outline" size={12} color={theme.colors.textSecondary} />
           <Text style={styles.telemetryText}>
             {formatAccuracyMeters(loc.accuracyMeters)} ({accuracyLabel})
           </Text>
         </View>
         <View style={styles.telemetryPill}>
-          <Ionicons name="speedometer-outline" size={12} color={colors.textSecondary} />
+          <Ionicons name="speedometer-outline" size={12} color={theme.colors.textSecondary} />
           <Text style={styles.telemetryText}>
             Speed: {formatSpeed(loc.speedMps)}
           </Text>
         </View>
         <View style={styles.telemetryPill}>
-          <Ionicons name="time-outline" size={12} color={colors.textSecondary} />
+          <Ionicons name="time-outline" size={12} color={theme.colors.textSecondary} />
           <Text style={styles.telemetryText}>
             {formatRelativeTime(loc.updatedAt)} ({formatTimestampTime(loc.updatedAt)})
           </Text>
@@ -283,7 +356,7 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
       accessibilityState={{ expanded: isExpanded }}
       style={[
         styles.sheet,
-        shadows.floating,
+        theme.shadows.floating,
         {
           maxHeight: isExpanded || selectedMember ? sheetMaxHeight : undefined,
           transform: [{ translateY: dragOffsetY }],
@@ -323,7 +396,7 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
               <Ionicons
                 name={isExpanded ? 'chevron-down' : 'chevron-up'}
                 size={15}
-                color={colors.accentSecondary}
+                color={theme.colors.accentSecondary}
               />
             </View>
           </View>
@@ -334,14 +407,14 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
       {selectedMember ? (
         <View style={styles.selectedCard}>
           <View style={styles.selectedTop}>
-            <Avatar
-              initials={selectedMember.user.avatarInitials}
-              color={selectedMember.user.avatarColor}
-              imageUrl={selectedMember.user.profileImageUrl}
-              size={40}
-              presenceStatus={selectedMember.presenceStatus}
-              ringColor={selectedMember.markerColor}
-            />
+              <Avatar
+                initials={selectedMember.user.avatarInitials}
+                color={selectedMember.user.avatarColor}
+                imageUrl={selectedMember.user.profileImageUrl}
+                size={44}
+                presenceStatus={selectedMember.presenceStatus}
+                ringColor={selectedMember.markerColor}
+              />
             <View style={styles.selectedInfo}>
               <View style={styles.selectedHeaderRow}>
                 <Text style={styles.selectedName} numberOfLines={1}>
@@ -388,6 +461,22 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
               </Text>
             </View>
             <View style={styles.selectedActions}>
+              {navigation?.navigate && selectedMember.roomId && selectedMember.roomId !== 'device-gps' ? (
+                <TouchableOpacity
+                  onPress={() =>
+                    navigation.navigate?.('RoomChat', { roomId: selectedMember.roomId })
+                  }
+                  accessibilityRole="button"
+                  accessibilityLabel={`Message ${selectedMember.user.fullName} in crew chat`}
+                  style={styles.quickMessageBtn}
+                >
+                  <Ionicons
+                    name="chatbubble-ellipses-outline"
+                    size={15}
+                    color={theme.colors.accentSecondary}
+                  />
+                </TouchableOpacity>
+              ) : null}
               {onClearSelection ? (
                 <TouchableOpacity
                   onPress={onClearSelection}
@@ -407,7 +496,7 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
             </View>
           </View>
 
-          {selectedLocation ? renderGpsTelemetryPills(selectedLocation) : null}
+          {selectedLocation ? renderGpsTelemetryPills(selectedLocation, !isSelectedSelf) : null}
         </View>
       ) : null}
 
@@ -418,9 +507,9 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
             <View style={styles.compactSelfBar}>
               <View style={styles.compactSelfLeft}>
                 {isLoadingLocation ? (
-                  <ActivityIndicator size="small" color={colors.accentSecondary} />
+                  <ActivityIndicator size="small" color={theme.colors.accentSecondary} />
                 ) : (
-                  <Ionicons name="navigate" size={16} color={colors.accentSecondary} />
+                  <Ionicons name="navigate" size={16} color={theme.colors.accentSecondary} />
                 )}
                 <View style={styles.compactSelfText}>
                   <Text style={styles.compactSelfTitle} numberOfLines={1}>
@@ -446,29 +535,31 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
               style={[styles.verticalList, { maxHeight: listMaxHeight }]}
               contentContainerStyle={styles.verticalContent}
             >
-              {members.map((member) => {
-                const isSelf = member.userId === currentUserId;
-                const loc = getMemberLocation(member);
-                const isSelected = member.userId === selectedUserId;
-                const statusText = getLiveChipStatusLabel(
-                  member,
-                  loc,
-                  isSelf,
-                  isSelfSharing
-                );
-                const statusTone = getMemberBadgeTone(
-                  member,
-                  loc,
-                  isSelf,
-                  isSelfSharing
-                );
+              <View style={styles.memberListCard}>
+                {members.map((member, index) => {
+                  const isSelf = member.userId === currentUserId;
+                  const loc = getMemberLocation(member);
+                  const isSelected = member.userId === selectedUserId;
+                  const statusText = getLiveChipStatusLabel(
+                    member,
+                    loc,
+                    isSelf,
+                    isSelfSharing
+                  );
+                  const statusTone = getMemberBadgeTone(
+                    member,
+                    loc,
+                    isSelf,
+                    isSelfSharing
+                  );
 
-                return (
-                  <TouchableOpacity
-                    key={member.id}
-                    onPress={() => onSelectMember(member)}
-                    style={[styles.rowItem, isSelected && styles.rowItemSelected]}
-                  >
+                  return (
+                    <React.Fragment key={member.id}>
+                      {index > 0 ? <View style={styles.rowDivider} /> : null}
+                      <TouchableOpacity
+                        onPress={() => onSelectMember(member)}
+                        style={[styles.rowItem, isSelected && styles.rowItemSelected]}
+                      >
                     <Avatar
                       initials={member.user.avatarInitials}
                       color={member.user.avatarColor}
@@ -483,7 +574,26 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
                           {member.user.fullName}
                           {isSelf ? ' (You)' : ''}
                         </Text>
-                        <StatusBadge label={statusText} tone={statusTone} />
+                        <View style={styles.rowBadgesRight}>
+                          {typeof loc?.batteryLevel === 'number' ? (
+                            <View style={styles.miniBatteryChip}>
+                              <Ionicons
+                                name="battery-half-outline"
+                                size={11}
+                                color={getBatteryToneColor(loc.batteryLevel, theme)}
+                              />
+                              <Text
+                                style={[
+                                  styles.miniBatteryText,
+                                  { color: getBatteryToneColor(loc.batteryLevel, theme) },
+                                ]}
+                              >
+                                {Math.round(loc.batteryLevel)}%
+                              </Text>
+                            </View>
+                          ) : null}
+                          <StatusBadge label={statusText} tone={statusTone} />
+                        </View>
                       </View>
                       <Text style={styles.rowSub} numberOfLines={1}>
                         {isSelf && loc
@@ -491,7 +601,7 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
                               loc.updatedAt
                             )}`
                           : member.isSharingLocation && loc
-                          ? `${loc.placeLabel} (${formatAccuracyMeters(
+                          ? `${computeDistanceAwayLabel(currentUserDeviceLocation, loc) ?? loc.placeLabel} • ${loc.placeLabel} (${formatAccuracyMeters(
                               loc.accuracyMeters
                             )}) • ${formatRelativeTime(loc.updatedAt)}`
                           : `${getPresenceLabel(member.presenceStatus)} • Last seen ${formatRelativeTime(
@@ -499,20 +609,39 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
                             )}`}
                       </Text>
                     </View>
-                    <TouchableOpacity
-                      onPress={() => onInspectMember(member)}
-                      style={styles.inspectIconBtn}
-                      accessibilityLabel={`Inspect ${member.user.fullName}`}
-                    >
-                      <Ionicons
-                        name="information-circle-outline"
-                        size={20}
-                        color={colors.accentSecondary}
-                      />
-                    </TouchableOpacity>
-                  </TouchableOpacity>
-                );
-              })}
+                    <View style={styles.rowRightActions}>
+                      {!isSelf && navigation?.navigate && member.roomId && member.roomId !== 'device-gps' ? (
+                        <TouchableOpacity
+                          onPress={() =>
+                            navigation.navigate?.('RoomChat', { roomId: member.roomId })
+                          }
+                          style={styles.inspectIconBtn}
+                          accessibilityLabel={`Message ${member.user.fullName} in crew chat`}
+                        >
+                          <Ionicons
+                            name="chatbubble-outline"
+                            size={18}
+                            color={theme.colors.textSecondary}
+                          />
+                        </TouchableOpacity>
+                      ) : null}
+                      <TouchableOpacity
+                        onPress={() => onInspectMember(member)}
+                        style={styles.inspectIconBtn}
+                        accessibilityLabel={`Inspect ${member.user.fullName}`}
+                      >
+                        <Ionicons
+                          name="information-circle-outline"
+                          size={20}
+                          color={theme.colors.accentSecondary}
+                        />
+                      </TouchableOpacity>
+                    </View>
+                      </TouchableOpacity>
+                    </React.Fragment>
+                  );
+                })}
+              </View>
             </ScrollView>
           ) : (
             <Text style={styles.emptyExpandedHint}>
@@ -525,228 +654,279 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
-  sheet: {
-    backgroundColor: colors.backgroundSecondary,
-    borderTopLeftRadius: radius.xl,
-    borderTopRightRadius: radius.xl,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    borderColor: colors.borderSubtle,
-    paddingHorizontal: spacing.md,
-    paddingBottom: spacing.sm + 4,
-    paddingTop: spacing.xs + 4,
-  },
-  handleArea: {
-    paddingBottom: spacing.xs + 2,
-  },
-  handleBar: {
-    width: 42,
-    height: 4,
-    borderRadius: radius.full,
-    backgroundColor: colors.borderStrong,
-    alignSelf: 'center',
-    marginBottom: spacing.xs + 2,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  headerLeft: {
-    flex: 1,
-  },
-  roomName: {
-    ...typography.h3,
-    fontSize: 16,
-  },
-  summary: {
-    ...typography.caption,
-    fontSize: 12,
-    marginTop: 1,
-  },
-  expandChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: colors.accentSoft,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: radius.full,
-    flexShrink: 0,
-  },
-  expandText: {
-    color: colors.accentSecondary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  selectedCard: {
-    backgroundColor: colors.backgroundPrimary,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.sm + 2,
-    marginTop: spacing.xs + 2,
-    marginBottom: spacing.xs + 2,
-  },
-  selectedTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  selectedInfo: {
-    flex: 1,
-  },
-  selectedHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flexWrap: 'wrap',
-  },
-  selectedActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  clearSelectionBtn: {
-    backgroundColor: colors.backgroundSecondary,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: radius.sm,
-  },
-  clearSelectionText: {
-    color: colors.textPrimary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  selectedName: {
-    color: colors.textPrimary,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  selectedPlace: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  detailsBtn: {
-    backgroundColor: colors.accentPrimary,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: radius.sm,
-  },
-  detailsBtnText: {
-    color: colors.onPrimary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  telemetryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.sm,
-    flexWrap: 'wrap',
-  },
-  telemetryPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: colors.backgroundSecondary,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: radius.full,
-  },
-  telemetryText: {
-    color: colors.textSecondary,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  expandedContent: {
-    marginTop: spacing.xs + 2,
-    gap: spacing.xs + 2,
-  },
-  compactSelfBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-    backgroundColor: colors.backgroundPrimary,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: spacing.xs + 3,
-  },
-  compactSelfLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    flex: 1,
-  },
-  compactSelfText: {
-    flex: 1,
-  },
-  compactSelfTitle: {
-    color: colors.textPrimary,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  compactSelfSub: {
-    color: colors.textSecondary,
-    fontSize: 11,
-  },
-  verticalList: {
-    maxHeight: 220,
-  },
-  verticalContent: {
-    gap: spacing.sm,
-    paddingVertical: 2,
-  },
-  rowItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 2,
-    backgroundColor: colors.backgroundPrimary,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    padding: spacing.sm + 2,
-  },
-  rowItemSelected: {
-    borderColor: colors.accentPrimary,
-    backgroundColor: colors.accentSoft,
-  },
-  rowText: {
-    flex: 1,
-  },
-  rowTopLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
-  },
-  rowName: {
-    color: colors.textPrimary,
-    fontSize: 14,
-    fontWeight: '700',
-    flexShrink: 1,
-  },
-  rowSub: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  inspectIconBtn: {
-    padding: 4,
-  },
-  emptyExpandedHint: {
-    ...typography.caption,
-    textAlign: 'center',
-    paddingVertical: spacing.sm,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    sheet: {
+      backgroundColor: theme.colors.backgroundSecondary,
+      borderTopLeftRadius: radius.xl,
+      borderTopRightRadius: radius.xl,
+      borderWidth: 1,
+      borderBottomWidth: 0,
+      borderColor: theme.colors.borderSubtle,
+      paddingHorizontal: spacing.md,
+      paddingBottom: spacing.sm + 4,
+      paddingTop: spacing.xs + 4,
+    },
+    handleArea: {
+      paddingBottom: spacing.xs + 2,
+    },
+    handleBar: {
+      width: 42,
+      height: 4,
+      borderRadius: radius.full,
+      backgroundColor: theme.colors.borderStrong,
+      alignSelf: 'center',
+      marginBottom: spacing.xs + 2,
+    },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    headerLeft: {
+      flex: 1,
+    },
+    roomName: {
+      ...theme.typography.h3,
+      fontSize: 16,
+    },
+    summary: {
+      ...theme.typography.caption,
+      fontSize: 12,
+      marginTop: 1,
+    },
+    expandChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: theme.colors.accentSoft,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      borderRadius: radius.full,
+      flexShrink: 0,
+    },
+    expandText: {
+      color: theme.colors.accentSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    selectedCard: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      padding: spacing.sm + 4,
+      marginTop: spacing.xs + 2,
+      marginBottom: spacing.xs + 2,
+    },
+    selectedTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.gutterMd,
+    },
+    selectedInfo: {
+      flex: 1,
+    },
+    selectedHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flexWrap: 'wrap',
+    },
+    selectedActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    quickMessageBtn: {
+      width: 32,
+      height: 32,
+      borderRadius: radius.sm,
+      backgroundColor: theme.colors.accentSoft,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    clearSelectionBtn: {
+      backgroundColor: theme.colors.backgroundElevated,
+      borderWidth: 1,
+      borderColor: theme.colors.borderStrong,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      borderRadius: radius.sm,
+    },
+    clearSelectionText: {
+      color: theme.colors.textPrimary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    selectedName: {
+      color: theme.colors.textPrimary,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    selectedPlace: {
+      color: theme.colors.textSecondary,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    detailsBtn: {
+      backgroundColor: theme.colors.accentPrimary,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: radius.sm,
+    },
+    detailsBtnText: {
+      color: theme.colors.onPrimary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    telemetryRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs + 2,
+      marginTop: spacing.sm + 2,
+      paddingTop: spacing.sm,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.divider,
+      flexWrap: 'wrap',
+    },
+    telemetryPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      backgroundColor: theme.colors.backgroundSecondary,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: radius.full,
+    },
+    accentTelemetryPill: {
+      backgroundColor: theme.colors.accentSoft,
+      borderColor: theme.colors.accentSecondary,
+    },
+    telemetryText: {
+      color: theme.colors.textSecondary,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    expandedContent: {
+      marginTop: spacing.xs + 2,
+      gap: spacing.xs + 2,
+    },
+    compactSelfBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      borderRadius: radius.md,
+      paddingHorizontal: spacing.sm + 2,
+      paddingVertical: spacing.xs + 3,
+    },
+    compactSelfLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      flex: 1,
+    },
+    compactSelfText: {
+      flex: 1,
+    },
+    compactSelfTitle: {
+      color: theme.colors.textPrimary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    compactSelfSub: {
+      color: theme.colors.textSecondary,
+      fontSize: 11,
+    },
+    verticalList: {
+      maxHeight: 220,
+    },
+    verticalContent: {
+      paddingVertical: 2,
+    },
+    memberListCard: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.md,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      paddingHorizontal: spacing.sm + 4,
+    },
+    rowDivider: {
+      height: 1,
+      backgroundColor: theme.colors.divider,
+    },
+    rowItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.gutterMd,
+      paddingVertical: spacing.sm + 4,
+    },
+    rowItemSelected: {
+      backgroundColor: theme.colors.accentSoft,
+      marginHorizontal: -(spacing.sm + 4),
+      paddingHorizontal: spacing.sm + 4,
+      borderRadius: radius.sm,
+    },
+    rowText: {
+      flex: 1,
+    },
+    rowTopLine: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 6,
+    },
+    rowBadgesRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    miniBatteryChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+      backgroundColor: theme.colors.backgroundSecondary,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: radius.full,
+    },
+    miniBatteryText: {
+      fontSize: 10,
+      fontWeight: '700',
+    },
+    rowRightActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+    },
+    rowName: {
+      color: theme.colors.textPrimary,
+      fontSize: 14,
+      fontWeight: '700',
+      flexShrink: 1,
+    },
+    rowSub: {
+      color: theme.colors.textSecondary,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    inspectIconBtn: {
+      padding: 4,
+    },
+    emptyExpandedHint: {
+      ...theme.typography.caption,
+      textAlign: 'center',
+      paddingVertical: spacing.sm,
+    },
+  });

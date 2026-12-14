@@ -8,6 +8,22 @@ import React, {
   useState,
 } from 'react';
 import { Platform } from 'react-native';
+import * as Battery from 'expo-battery';
+
+async function readDeviceBatteryLevel(): Promise<number | null> {
+  try {
+    if (typeof Battery?.getBatteryLevelAsync !== 'function') {
+      return null;
+    }
+    const level = await Battery.getBatteryLevelAsync();
+    if (typeof level === 'number' && Number.isFinite(level) && level >= 0 && level <= 1) {
+      return Math.round(level * 100);
+    }
+  } catch {
+    // Battery API unavailable on simulator/restricted browser context
+  }
+  return null;
+}
 import {
   BatchSyncFlushResult,
   DeviceLocation,
@@ -685,9 +701,6 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
 
   useEffect(() => {
     if (!isAuthenticated || !user || !roomIdsKey) {
-      if (isAuthenticated) {
-        locationWebSocketClient.disconnect(true).catch(() => undefined);
-      }
       return;
     }
 
@@ -871,6 +884,7 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
           await backgroundLocationCoordinator.flushAllOfflineQueues();
         }
 
+        const batteryLevel = await readDeviceBatteryLevel();
         const payload: LocationUpdateRequestDto = {
           latitude: loc.latitude,
           longitude: loc.longitude,
@@ -880,6 +894,7 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
           heading: loc.heading,
           deviceTimestamp: loc.timestamp,
           updateSequence: nextSeq,
+          ...(batteryLevel !== null ? { batteryLevel } : {}),
         };
 
         const sentViaWs = locationWebSocketClient.publishLocationUpdate(
@@ -1014,6 +1029,7 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       const nextSeq = ++sequenceRef.current;
+      const batteryLevel = await readDeviceBatteryLevel();
       const startPayload =
         initialFix &&
         validateDeviceLocation(initialFix, { maxAgeMs: FRESH_LOCATION_MAX_AGE_MS })
@@ -1027,7 +1043,10 @@ export const LiveSyncProvider: React.FC<{ children: React.ReactNode }> = ({
               heading: initialFix.heading,
               deviceTimestamp: initialFix.timestamp,
               updateSequence: nextSeq,
+              ...(batteryLevel !== null ? { batteryLevel } : {}),
             }
+          : batteryLevel !== null
+          ? { batteryLevel }
           : undefined;
 
       const status = await locationApiService.startSharing(startPayload);

@@ -3,13 +3,15 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, radius, shadows, spacing } from '../theme';
+import { AppTheme, radius, spacing } from '../theme';
+import { useTheme } from './ThemeContext';
 
 export type ToastVariant = 'success' | 'info' | 'warning' | 'error';
 
@@ -27,36 +29,41 @@ interface ToastContextValue {
 
 const ToastContext = createContext<ToastContextValue | undefined>(undefined);
 
-const VARIANT_CONFIG: Record<
-  ToastVariant,
-  { icon: keyof typeof Ionicons.glyphMap; color: string; bg: string }
-> = {
-  success: {
-    icon: 'checkmark-circle',
-    color: colors.success,
-    bg: colors.successSoft,
-  },
-  info: {
-    icon: 'information-circle',
-    color: colors.accentSecondary,
-    bg: colors.accentSoft,
-  },
-  warning: {
-    icon: 'alert-circle',
-    color: colors.warning,
-    bg: colors.warningSoft,
-  },
-  error: {
-    icon: 'close-circle',
-    color: colors.danger,
-    bg: colors.dangerSoft,
-  },
-};
+function getVariantConfig(
+  colors: AppTheme['colors']
+): Record<ToastVariant, { icon: keyof typeof Ionicons.glyphMap; color: string; bg: string }> {
+  return {
+    success: {
+      icon: 'checkmark-circle',
+      color: colors.success,
+      bg: colors.successSoft,
+    },
+    info: {
+      icon: 'information-circle',
+      color: colors.accentSecondary,
+      bg: colors.accentSoft,
+    },
+    warning: {
+      icon: 'alert-circle',
+      color: colors.warning,
+      bg: colors.warningSoft,
+    },
+    error: {
+      icon: 'close-circle',
+      color: colors.danger,
+      bg: colors.dangerSoft,
+    },
+  };
+}
 
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const insets = useSafeAreaInsets();
+  const { theme, colors, shadows } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+  const variantConfig = useMemo(() => getVariantConfig(colors), [colors]);
+
   const [toast, setToast] = useState<ToastState>({
     visible: false,
     title: '',
@@ -123,7 +130,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({
     [hideToast, opacity, translateY]
   );
 
-  const config = VARIANT_CONFIG[toast.variant];
+  const config = variantConfig[toast.variant];
 
   return (
     <ToastContext.Provider value={{ showToast, hideToast }}>
@@ -178,45 +185,46 @@ export function useToast(): ToastContextValue {
   return ctx;
 }
 
-const styles = StyleSheet.create({
-  wrapper: {
-    position: 'absolute',
-    left: spacing.md,
-    right: spacing.md,
-    zIndex: 9999,
-    alignItems: 'center',
-  },
-  toastCard: {
-    width: '100%',
-    maxWidth: 460,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 4,
-    backgroundColor: colors.backgroundSecondary,
-    borderWidth: 1,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 12,
-  },
-  iconWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.full,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  textWrap: {
-    flex: 1,
-  },
-  title: {
-    color: colors.textPrimary,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  message: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    marginTop: 2,
-    lineHeight: 16,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    wrapper: {
+      position: 'absolute',
+      left: spacing.md,
+      right: spacing.md,
+      zIndex: 9999,
+      alignItems: 'center',
+    },
+    toastCard: {
+      width: '100%',
+      maxWidth: 366,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm + 4,
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1,
+      borderRadius: radius.md,
+      paddingHorizontal: spacing.md,
+      paddingVertical: 12,
+    },
+    iconWrap: {
+      width: 34,
+      height: 34,
+      borderRadius: radius.full,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    textWrap: {
+      flex: 1,
+    },
+    title: {
+      color: theme.colors.textPrimary,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    message: {
+      color: theme.colors.textSecondary,
+      fontSize: 12,
+      marginTop: 2,
+      lineHeight: 16,
+    },
+  });

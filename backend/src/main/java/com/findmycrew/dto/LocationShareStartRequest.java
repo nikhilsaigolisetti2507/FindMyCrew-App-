@@ -2,6 +2,9 @@ package com.findmycrew.dto;
 
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 
 public record LocationShareStartRequest(
     @DecimalMin(value = "-90.0", message = "Latitude must be >= -90.")
@@ -24,6 +27,37 @@ public record LocationShareStartRequest(
 
     Long deviceTimestamp,
 
-    Long updateSequence
+    Long updateSequence,
+
+    @Min(value = 0, message = "Battery level must be >= 0.")
+    @Max(value = 100, message = "Battery level must be <= 100.")
+    Integer batteryLevel,
+
+    @Size(max = 160, message = "Place label must be 160 characters or less.")
+    String placeLabel
 ) {
+
+    public LocationShareStartRequest(
+        Double latitude,
+        Double longitude,
+        Double accuracy,
+        Double altitude,
+        Double speed,
+        Double heading,
+        Long deviceTimestamp,
+        Long updateSequence
+    ) {
+        this(
+            latitude,
+            longitude,
+            accuracy,
+            altitude,
+            speed,
+            heading,
+            deviceTimestamp,
+            updateSequence,
+            null,
+            null
+        );
+    }
 }

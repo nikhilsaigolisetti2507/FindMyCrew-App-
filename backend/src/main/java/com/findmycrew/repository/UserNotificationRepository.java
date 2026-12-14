@@ -39,4 +39,31 @@ public interface UserNotificationRepository extends JpaRepository<UserNotificati
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE UserNotification n SET n.read = true WHERE n.recipient.id = :recipientId AND n.read = false")
     int markAllRead(@Param("recipientId") UUID recipientId);
+
+    @Modifying(flushAutomatically = true)
+    @Query("""
+        UPDATE UserNotification n
+        SET n.actionStatus = :status, n.read = true
+        WHERE n.recipient.id = :recipientId
+          AND n.relatedInvitationId = :invitationId
+        """)
+    int updateActionStatusByInvitationId(
+        @Param("recipientId") UUID recipientId,
+        @Param("invitationId") UUID invitationId,
+        @Param("status") String status
+    );
+
+    @Modifying(flushAutomatically = true)
+    @Query("""
+        UPDATE UserNotification n
+        SET n.actionStatus = :status, n.read = true
+        WHERE n.room.id = :roomId
+          AND n.relatedUserId = :relatedUserId
+          AND n.eventType = com.findmycrew.model.NotificationEventType.JOIN_REQUEST
+        """)
+    int updateJoinRequestActionStatus(
+        @Param("roomId") UUID roomId,
+        @Param("relatedUserId") UUID relatedUserId,
+        @Param("status") String status
+    );
 }

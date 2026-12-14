@@ -1,9 +1,11 @@
 package com.findmycrew.websocket;
 
+import com.findmycrew.repository.UserRepository;
 import com.findmycrew.security.UserPrincipal;
 import com.findmycrew.service.LocationService;
 import com.findmycrew.websocket.WebSocketSessionRegistry.DisconnectResult;
 import java.security.Principal;
+import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.event.EventListener;
@@ -20,13 +22,16 @@ public class WebSocketEventListener {
 
     private final WebSocketSessionRegistry sessionRegistry;
     private final LocationService locationService;
+    private final UserRepository userRepository;
 
     public WebSocketEventListener(
         WebSocketSessionRegistry sessionRegistry,
-        LocationService locationService
+        LocationService locationService,
+        UserRepository userRepository
     ) {
         this.sessionRegistry = sessionRegistry;
         this.locationService = locationService;
+        this.userRepository = userRepository;
     }
 
     @EventListener
@@ -36,7 +41,16 @@ public class WebSocketEventListener {
         if (rawUser instanceof Authentication auth
             && auth.getPrincipal() instanceof UserPrincipal principal) {
             sessionRegistry.registerSession(accessor.getSessionId(), principal.getId());
-            locationService.handleUserWebSocketConnected(principal.getId());
+            try {
+                userRepository.touchLastActiveAt(principal.getId(), Instant.now());
+            } catch (Exception ex) {
+                log.warn("Failed to touch lastActiveAt on connect userId={}: {}", principal.getId(), ex.getMessage());
+            }
+            try {
+                locationService.handleUserWebSocketConnected(principal.getId());
+            } catch (Exception ex) {
+                log.warn("Failed to broadcast WS connected presence userId={}: {}", principal.getId(), ex.getMessage());
+            }
             log.debug("WebSocket session connected userId={}", principal.getId());
         }
     }
@@ -47,7 +61,16 @@ public class WebSocketEventListener {
         DisconnectResult result = sessionRegistry.unregisterSession(sessionId);
         if (result.userId() != null && result.wasLastSessionForUser()) {
             log.debug("Last WebSocket session disconnected userId={}", result.userId());
-            locationService.handleUserWebSocketDisconnected(result.userId());
+            try {
+                userRepository.touchLastActiveAt(result.userId(), Instant.now());
+            } catch (Exception ex) {
+                log.warn("Failed to touch lastActiveAt on disconnect userId={}: {}", result.userId(), ex.getMessage());
+            }
+            try {
+                locationService.handleUserWebSocketDisconnected(result.userId());
+            } catch (Exception ex) {
+                log.warn("Failed to broadcast WS offline presence userId={}: {}", result.userId(), ex.getMessage());
+            }
         }
     }
 }

@@ -22,6 +22,19 @@ public record UpdateProfileRequest(
     @Pattern(regexp = "^#[0-9a-fA-F]{6}$", message = "Avatar color must be a 6-digit hex color.")
     String avatarColor,
 
-    String profileImageUrl
+    String profileImageUrl,
+
+    @Pattern(regexp = "^(PRECISE|APPROXIMATE)$", message = "Sharing precision must be PRECISE or APPROXIMATE.")
+    String sharingPrecision
 ) {
+
+    public UpdateProfileRequest(
+        String fullName,
+        String username,
+        String bio,
+        String avatarColor,
+        String profileImageUrl
+    ) {
+        this(fullName, username, bio, avatarColor, profileImageUrl, null);
+    }
 }

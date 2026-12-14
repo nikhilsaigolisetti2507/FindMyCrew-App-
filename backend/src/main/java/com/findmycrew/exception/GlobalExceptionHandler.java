@@ -12,14 +12,19 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.InternalAuthenticationServiceException;
 import org.springframework.transaction.TransactionException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -75,12 +80,58 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.BAD_REQUEST, ex.getCode(), ex.getMessage(), request.getRequestURI(), null);
     }
 
-    @ExceptionHandler(ForbiddenException.class)
+    @ExceptionHandler({ForbiddenException.class, AccessDeniedException.class})
     public ResponseEntity<ApiErrorResponse> handleForbidden(
-        ForbiddenException ex,
+        Exception ex,
         HttpServletRequest request
     ) {
-        return build(HttpStatus.FORBIDDEN, ex.getCode(), ex.getMessage(), request.getRequestURI(), null);
+        String code = ex instanceof ForbiddenException fex ? fex.getCode() : "FORBIDDEN";
+        String msg = ex.getMessage() != null && !ex.getMessage().isBlank()
+            ? ex.getMessage()
+            : "You do not have permission to access this resource.";
+        return build(HttpStatus.FORBIDDEN, code, msg, request.getRequestURI(), null);
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ApiErrorResponse> handleMissingParam(
+        MissingServletRequestParameterException ex,
+        HttpServletRequest request
+    ) {
+        return build(
+            HttpStatus.BAD_REQUEST,
+            "INVALID_REQUEST",
+            "Missing required request parameter: " + ex.getParameterName(),
+            request.getRequestURI(),
+            null
+        );
+    }
+
+    @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
+    public ResponseEntity<ApiErrorResponse> handleRouteNotFound(
+        Exception ex,
+        HttpServletRequest request
+    ) {
+        return build(
+            HttpStatus.NOT_FOUND,
+            "NOT_FOUND",
+            "Endpoint not found: " + request.getRequestURI(),
+            request.getRequestURI(),
+            null
+        );
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiErrorResponse> handleMethodNotAllowed(
+        HttpRequestMethodNotSupportedException ex,
+        HttpServletRequest request
+    ) {
+        return build(
+            HttpStatus.METHOD_NOT_ALLOWED,
+            "METHOD_NOT_ALLOWED",
+            "HTTP method " + ex.getMethod() + " is not supported for this endpoint.",
+            request.getRequestURI(),
+            null
+        );
     }
 
     @ExceptionHandler(BadCredentialsException.class)

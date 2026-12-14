@@ -59,6 +59,7 @@ export const restAuthApiService: IAuthApiService = {
         password: payload.password,
         avatarColor: payload.avatarColor,
         profileImageUrl: payload.profileImageUrl ?? null,
+        termsAccepted: payload.termsAccepted,
       },
     });
     if (response.accessToken) {

@@ -63,6 +63,7 @@ public class LocationService {
     private final WebSocketSessionRegistry sessionRegistry;
     private final RoomLocationEventPublisher eventPublisher;
     private final NotificationService notificationService;
+    private final RoomActivityService roomActivityService;
 
     public LocationService(
         UserLatestLocationRepository latestLocationRepository,
@@ -74,7 +75,8 @@ public class LocationService {
         LocationProperties locationProperties,
         WebSocketSessionRegistry sessionRegistry,
         RoomLocationEventPublisher eventPublisher,
-        NotificationService notificationService
+        NotificationService notificationService,
+        RoomActivityService roomActivityService
     ) {
         this.latestLocationRepository = latestLocationRepository;
         this.syncedLocationFixRepository = syncedLocationFixRepository;
@@ -86,6 +88,7 @@ public class LocationService {
         this.sessionRegistry = sessionRegistry;
         this.eventPublisher = eventPublisher;
         this.notificationService = notificationService;
+        this.roomActivityService = roomActivityService;
     }
 
     @Transactional
@@ -124,7 +127,9 @@ public class LocationService {
                 request.speed(),
                 request.heading(),
                 request.deviceTimestamp() != null ? request.deviceTimestamp() : now.toEpochMilli(),
-                request.updateSequence()
+                request.updateSequence(),
+                request.batteryLevel(),
+                request.placeLabel()
             );
             validateIncomingCoordinates(updateReq, now);
             ensureMonotonicSequenceAndTimestamp(latest, updateReq, now);
@@ -134,6 +139,12 @@ public class LocationService {
         } else {
             latest.setSharingEnabled(true);
             latest.setBuffered(false);
+            if (request != null && request.batteryLevel() != null) {
+                latest.setBatteryLevel(clampBattery(request.batteryLevel()));
+            }
+            if (request != null && request.placeLabel() != null && !request.placeLabel().isBlank()) {
+                latest.setPlaceLabel(sanitizePlaceLabel(request.placeLabel()));
+            }
             latest.setServerReceivedAt(now);
             latest.setUpdateSequence(latest.getUpdateSequence() + 1L);
         }
@@ -147,6 +158,17 @@ public class LocationService {
         List<RoomMember> sharingMemberships = filterSharingMemberships(activeMemberships);
         broadcastUserStateToRooms(sharingMemberships, saved, eventType, now);
         notifyRoomsEvent(user, sharingMemberships, true, false);
+        for (RoomMember rm : sharingMemberships) {
+            roomActivityService.recordEvent(
+                rm.getRoom(),
+                user,
+                "SHARING_STARTED",
+                user.getFullName() + " started sharing live location",
+                saved.getPlaceLabel() != null ? saved.getPlaceLabel() : rm.getRoom().getRoomName(),
+                saved.getPlaceLabel(),
+                saved.getAccuracy()
+            );
+        }
 
         log.info(
             "Location sharing enabled for userId={} across {} active room(s)",
@@ -181,6 +203,17 @@ public class LocationService {
             List<RoomMember> sharingMemberships = filterSharingMemberships(activeMemberships);
             broadcastUserStateToRooms(sharingMemberships, saved, "SHARING_STOPPED", now);
             notifyRoomsEvent(user, sharingMemberships, false, false);
+            for (RoomMember rm : sharingMemberships) {
+                roomActivityService.recordEvent(
+                    rm.getRoom(),
+                    user,
+                    "SHARING_STOPPED",
+                    user.getFullName() + " paused location sharing",
+                    rm.getRoom().getRoomName(),
+                    null,
+                    null
+                );
+            }
         }
         syncedLocationFixRepository.deleteAllByUserId(userId);
 
@@ -227,6 +260,7 @@ public class LocationService {
             );
         }
 
+        String previousPlace = latest.getPlaceLabel();
         ensureMonotonicSequenceAndTimestamp(latest, request, now);
         latest.setBuffered(false);
         applyCoordinates(latest, request, now);
@@ -236,6 +270,38 @@ public class LocationService {
 
         List<RoomMember> sharingMemberships = filterSharingMemberships(activeMemberships);
         broadcastUserStateToRooms(sharingMemberships, saved, "LOCATION_UPDATED", now);
+
+        String nextPlace = saved.getPlaceLabel();
+        if (nextPlace != null && !nextPlace.equals(previousPlace)) {
+            for (RoomMember rm : sharingMemberships) {
+                roomActivityService.recordEvent(
+                    rm.getRoom(),
+                    saved.getUser(),
+                    "LOCATION_ARRIVAL",
+                    saved.getUser().getFullName() + " arrived at " + nextPlace,
+                    rm.getRoom().getRoomName(),
+                    nextPlace,
+                    saved.getAccuracy()
+                );
+            }
+        }
+
+        boolean lowAccuracy = saved.getAccuracy() != null && saved.getAccuracy() > 35.0;
+        boolean lowBattery = saved.getBatteryLevel() != null && saved.getBatteryLevel() <= 15;
+        if ((lowAccuracy || lowBattery) && !sharingMemberships.isEmpty()) {
+            String alertDetail = lowBattery
+                ? saved.getUser().getFullName() + "'s battery dropped to " + saved.getBatteryLevel() + "%."
+                : saved.getUser().getFullName() + "'s GPS accuracy dropped to ±"
+                    + Math.round(saved.getAccuracy()) + " m"
+                    + (nextPlace != null ? " near " + nextPlace + "." : ".");
+            for (RoomMember rm : sharingMemberships) {
+                List<RoomMember> peers = roomMemberRepository.findAllByRoomIdAndStatusWithUser(
+                    rm.getRoom().getId(),
+                    MembershipStatus.ACTIVE
+                );
+                notificationService.notifyLowSignalAlert(saved.getUser(), rm.getRoom(), peers, alertDetail);
+            }
+        }
 
         String markerColor = activeMemberships.get(0).getMarkerColor();
         if (scopedRoomId != null) {
@@ -368,7 +434,9 @@ public class LocationService {
                 newestValidPoint.speed(),
                 newestValidPoint.heading(),
                 newestValidPoint.deviceTimestamp(),
-                newestValidPoint.updateSequence()
+                newestValidPoint.updateSequence(),
+                newestValidPoint.batteryLevel(),
+                newestValidPoint.placeLabel()
             );
             latest.setBuffered(true);
             applyCoordinates(latest, applyReq, now);
@@ -690,7 +758,10 @@ public class LocationService {
                 activeCount,
                 room.createdAt(),
                 room.updatedAt(),
-                room.currentUserLocationShared()
+                room.currentUserLocationShared(),
+                room.requireApproval(),
+                room.latestActivitySummary(),
+                room.latestActivityAt()
             );
         }).toList();
     }
@@ -736,7 +807,10 @@ public class LocationService {
             activeCount,
             room.createdAt(),
             room.updatedAt(),
-            room.currentUserLocationShared()
+            room.currentUserLocationShared(),
+            room.requireApproval(),
+            room.latestActivitySummary(),
+            room.latestActivityAt()
         );
     }
 
@@ -903,6 +977,16 @@ public class LocationService {
         }
         latest.setHeading(heading);
 
+        if (request.batteryLevel() != null) {
+            latest.setBatteryLevel(clampBattery(request.batteryLevel()));
+        }
+        if (request.placeLabel() != null) {
+            String cleaned = sanitizePlaceLabel(request.placeLabel());
+            if (cleaned != null) {
+                latest.setPlaceLabel(cleaned);
+            }
+        }
+
         latest.setDeviceTimestamp(Instant.ofEpochMilli(request.deviceTimestamp()));
         latest.setServerReceivedAt(now);
 
@@ -911,6 +995,24 @@ public class LocationService {
             nextSequence = request.updateSequence();
         }
         latest.setUpdateSequence(nextSequence);
+    }
+
+    private Integer clampBattery(Integer raw) {
+        if (raw == null) {
+            return null;
+        }
+        return Math.max(0, Math.min(100, raw));
+    }
+
+    private String sanitizePlaceLabel(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String clean = raw.replaceAll("[\\x00-\\x1F\\x7F]", " ").trim();
+        if (clean.isEmpty()) {
+            return null;
+        }
+        return clean.length() > 160 ? clean.substring(0, 160) : clean;
     }
 
     private SharingStatusDto toSharingStatusDto(
@@ -976,7 +1078,9 @@ public class LocationService {
                 null,
                 latest != null ? latest.getServerReceivedAt() : null,
                 latest != null ? latest.getUpdateSequence() : 0L,
-                false
+                false,
+                latest != null ? latest.getBatteryLevel() : null,
+                null
             );
         }
 
@@ -1007,7 +1111,9 @@ public class LocationService {
             latest.getDeviceTimestamp(),
             latest.getServerReceivedAt(),
             latest.getUpdateSequence(),
-            latest.isBuffered()
+            latest.isBuffered(),
+            latest.getBatteryLevel(),
+            latest.getPlaceLabel()
         );
     }
 

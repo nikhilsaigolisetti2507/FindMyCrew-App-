@@ -90,6 +90,8 @@ export type WebSocketConnectionState =
   | 'CONNECTING'
   | 'CONNECTED'
   | 'RECONNECTING'
+  | 'OFFLINE'
+  | 'FAILED'
   | 'ERROR';
 
 export interface MemberLocationDto {
@@ -114,6 +116,8 @@ export interface MemberLocationDto {
   serverReceivedAt: string | null;
   updateSequence: number;
   buffered?: boolean;
+  batteryLevel?: number | null;
+  placeLabel?: string | null;
 }
 
 export interface SharingStatusDto {
@@ -152,6 +156,8 @@ export interface LocationUpdateRequestDto {
   heading?: number | null;
   deviceTimestamp: number;
   updateSequence?: number;
+  batteryLevel?: number | null;
+  placeLabel?: string | null;
 }
 
 export interface LocationShareStartRequestDto {
@@ -163,6 +169,8 @@ export interface LocationShareStartRequestDto {
   heading?: number | null;
   deviceTimestamp?: number;
   updateSequence?: number;
+  batteryLevel?: number | null;
+  placeLabel?: string | null;
 }
 
 export interface OfflineLocationPointRequestDto {
@@ -175,6 +183,8 @@ export interface OfflineLocationPointRequestDto {
   heading?: number | null;
   deviceTimestamp: number;
   updateSequence?: number;
+  batteryLevel?: number | null;
+  placeLabel?: string | null;
 }
 
 export interface LocationBatchSyncRequestDto {

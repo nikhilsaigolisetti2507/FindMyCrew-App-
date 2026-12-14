@@ -31,6 +31,7 @@ export interface RegisterRequestDto {
   password: string;
   avatarColor?: string;
   profileImageUrl?: string | null;
+  termsAccepted?: boolean;
 }
 
 export interface LoginRequestDto {
@@ -55,6 +56,7 @@ export interface UpdateProfileRequestDto {
   bio?: string;
   avatarColor?: string;
   profileImageUrl?: string | null;
+  sharingPrecision?: 'PRECISE' | 'APPROXIMATE';
 }
 
 export interface AuthResponseDto {
@@ -72,6 +74,7 @@ export interface CreateRoomRequestDto {
   description: string;
   iconName: RoomIconName;
   accentColor: string;
+  requireApproval?: boolean;
 }
 
 export interface LocationUpdatePayloadDto {

@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, Text, View, ViewStyle } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius, spacing } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { formatAccuracyMeters } from '../../utils';
 import {
   classifyGpsAccuracy,
@@ -32,43 +33,46 @@ export const LocationAccuracyIndicator: React.FC<
   compact = false,
   style,
 }) => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+
   const classification = classifyGpsAccuracy(accuracyMeters);
   const desc = getAccuracyDescription(classification);
 
-  let bg: string = colors.backgroundSecondary;
-  let border: string = colors.borderSubtle;
-  let textColor: string = colors.textSecondary;
+  let bg: string = theme.colors.backgroundCard;
+  let border: string = theme.colors.borderSubtle;
+  let textColor: string = theme.colors.textSecondary;
   let iconName: keyof typeof Ionicons.glyphMap = 'locate-outline';
   let label = `Location Accuracy: ${formatAccuracyMeters(accuracyMeters)} • ${desc}`;
   let hint: string | null = null;
 
   if (isLoading) {
-    bg = colors.accentSoft;
-    border = colors.accentPrimary;
-    textColor = colors.onPrimarySoft;
+    bg = theme.colors.accentSoft;
+    border = theme.colors.accentPrimary;
+    textColor = theme.colors.onPrimarySoft;
     iconName = 'radio-outline';
     label = 'Acquiring high-accuracy GPS fix...';
   } else if (isStale) {
-    bg = colors.warningSoft;
-    border = '#EAD2AD';
-    textColor = colors.onWarningSoft;
+    bg = theme.colors.warningSoft;
+    border = theme.colors.warningBorder;
+    textColor = theme.colors.onWarningSoft;
     iconName = 'time-outline';
     label = `Stale cached location (${formatAccuracyMeters(accuracyMeters)})`;
     hint = 'Cached coordinates may be outdated. Tap Refresh Location outdoors.';
   } else if (classification === 'HIGH') {
-    bg = colors.successSoft;
-    border = '#C6DEC9';
-    textColor = colors.onSuccessSoft;
+    bg = theme.colors.successSoft;
+    border = theme.colors.successBorder;
+    textColor = theme.colors.onSuccessSoft;
     iconName = 'checkmark-circle-outline';
   } else if (classification === 'MODERATE') {
-    bg = colors.accentSoft;
-    border = '#C9D8C9';
-    textColor = colors.onPrimarySoft;
+    bg = theme.colors.accentSoft;
+    border = theme.colors.accentBorder;
+    textColor = theme.colors.onPrimarySoft;
     iconName = 'locate-outline';
   } else if (classification === 'LOW') {
-    bg = colors.warningSoft;
-    border = '#EAD2AD';
-    textColor = colors.onWarningSoft;
+    bg = theme.colors.warningSoft;
+    border = theme.colors.warningBorder;
+    textColor = theme.colors.onWarningSoft;
     iconName = 'warning-outline';
     hint =
       'Weak GPS signal or indoors. Move to an area with a clearer view of the sky.';
@@ -77,9 +81,9 @@ export const LocationAccuracyIndicator: React.FC<
   }
 
   if (!isLoading && !isStale && !isPrecisePermission && !hint) {
-    bg = colors.warningSoft;
-    border = '#EAD2AD';
-    textColor = colors.onWarningSoft;
+    bg = theme.colors.warningSoft;
+    border = theme.colors.warningBorder;
+    textColor = theme.colors.onWarningSoft;
     iconName = 'warning-outline';
     hint = 'Approximate location only. Enable Precise Location in device settings.';
   }
@@ -110,34 +114,35 @@ export const LocationAccuracyIndicator: React.FC<
   );
 };
 
-const styles = StyleSheet.create({
-  container: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs + 2,
-    borderWidth: 1,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: spacing.xs + 2,
-  },
-  compact: {
-    borderRadius: radius.full,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  textWrap: {
-    flexShrink: 1,
-  },
-  label: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  compactLabel: {
-    fontSize: 11,
-  },
-  hint: {
-    fontSize: 11,
-    color: colors.textSecondary,
-    marginTop: 1,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    container: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs + 2,
+      borderWidth: 1,
+      borderRadius: radius.md,
+      paddingHorizontal: spacing.sm + 2,
+      paddingVertical: spacing.xs + 2,
+    },
+    compact: {
+      borderRadius: radius.full,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+    },
+    textWrap: {
+      flexShrink: 1,
+    },
+    label: {
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    compactLabel: {
+      fontSize: 11,
+    },
+    hint: {
+      fontSize: 11,
+      color: theme.colors.textSecondary,
+      marginTop: 1,
+    },
+  });

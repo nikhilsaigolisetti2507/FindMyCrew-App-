@@ -13,8 +13,36 @@ public record UserDto(
     String avatarInitials,
     String profileImageUrl,
     String bio,
-    Instant createdAt
+    Instant createdAt,
+    String sharingPrecision,
+    Instant termsAcceptedAt
 ) {
+
+    public UserDto(
+        String id,
+        String fullName,
+        String username,
+        String email,
+        String avatarColor,
+        String avatarInitials,
+        String profileImageUrl,
+        String bio,
+        Instant createdAt
+    ) {
+        this(
+            id,
+            fullName,
+            username,
+            email,
+            avatarColor,
+            avatarInitials,
+            profileImageUrl,
+            bio,
+            createdAt,
+            "PRECISE",
+            null
+        );
+    }
 
     public static UserDto from(User user) {
         return new UserDto(
@@ -26,7 +54,9 @@ public record UserDto(
             computeInitials(user.getFullName()),
             user.getProfileImage(),
             user.getBio(),
-            user.getCreatedAt()
+            user.getCreatedAt(),
+            user.getSharingPrecision() != null ? user.getSharingPrecision() : "PRECISE",
+            user.getTermsAcceptedAt()
         );
     }
 

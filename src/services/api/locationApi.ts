@@ -58,7 +58,7 @@ export function memberLocationDtoToMapLocation(
     altitudeMeters: dto.altitude,
     speedMps: dto.speed,
     headingDegrees: dto.heading,
-    placeLabel: statusLabel,
+    placeLabel: dto.placeLabel || statusLabel,
     updatedAt,
     isSample: false,
     locationStatus: dto.status,
@@ -67,6 +67,7 @@ export function memberLocationDtoToMapLocation(
     buffered: Boolean(dto.buffered || dto.status === 'BUFFERED'),
     online: dto.online,
     updateSequence: dto.updateSequence,
+    batteryLevel: dto.batteryLevel ?? null,
   };
 }
 

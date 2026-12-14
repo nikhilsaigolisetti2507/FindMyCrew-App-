@@ -20,7 +20,7 @@ import org.springframework.stereotype.Component;
 public class OutboundRoomSecurityInterceptor implements ChannelInterceptor {
 
     private static final Pattern ROOM_TOPIC_PATTERN = Pattern.compile(
-        "^/topic/rooms/([0-9a-fA-F-]{36})/locations$"
+        "^/topic/rooms/([0-9a-fA-F-]{36})/(locations|chat)$"
     );
 
     private final WebSocketSessionRegistry sessionRegistry;

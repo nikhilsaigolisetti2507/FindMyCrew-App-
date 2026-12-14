@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -30,7 +29,8 @@ import {
   MapMarkerItem,
   MapMemberSheet,
 } from '../../components';
-import { colors, radius, shadows, spacing } from '../../theme';
+import { AppTheme, radius, spacing } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 import { MainTabParamList, RoomMember, RootStackParamList } from '../../types';
 import {
   useAuth,
@@ -56,6 +56,8 @@ type MapNavProp = CompositeNavigationProp<
 type MapRouteProp = RouteProp<MainTabParamList, 'MapTab'>;
 
 export const LiveMapScreen: React.FC = () => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const navigation = useNavigation<MapNavProp>();
   const route = useRoute<MapRouteProp>();
   const { user } = useAuth();
@@ -117,6 +119,12 @@ export const LiveMapScreen: React.FC = () => {
   const [sheetExpanded, setSheetExpanded] = useState(false);
   const [sheetHeight, setSheetHeight] = useState(84);
   const [forceFallback, setForceFallback] = useState(false);
+  const [roomDropdownOpen, setRoomDropdownOpen] = useState(false);
+  const [pinnedTarget, setPinnedTarget] = useState<{
+    latitude: number;
+    longitude: number;
+    label: string;
+  } | null>(null);
 
   // Return to Satellite View whenever user navigates away and later reopens the map.
   useEffect(() => {
@@ -140,6 +148,24 @@ export const LiveMapScreen: React.FC = () => {
       setSelectedUserId(route.params.focusedMemberId);
     }
   }, [route.params?.focusedMemberId]);
+
+  useEffect(() => {
+    const tLat = route.params?.targetLatitude;
+    const tLng = route.params?.targetLongitude;
+    if (typeof tLat === 'number' && typeof tLng === 'number') {
+      const label = route.params?.targetLabel?.trim() || 'Shared Meetup Pin';
+      setPinnedTarget({ latitude: tLat, longitude: tLng, label });
+      const timer = setTimeout(() => {
+        mapRef.current?.focusOnLocation(tLat, tLng);
+      }, 180);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [
+    route.params?.targetLabel,
+    route.params?.targetLatitude,
+    route.params?.targetLongitude,
+  ]);
 
   useEffect(() => {
     if (selectedRoomId && !rooms.some((r) => r.id === selectedRoomId)) {
@@ -319,7 +345,7 @@ export const LiveMapScreen: React.FC = () => {
           isSharingLocation: isSelf
             ? isSharingEnabled
             : synced?.isSharingLocation ?? dto.sharingEnabled,
-          markerColor: dto.markerColor || colors.accentPrimary,
+          markerColor: dto.markerColor || theme.colors.accentPrimary,
           lastSeenAt: synced?.lastSeenAt ?? dto.serverReceivedAt ?? new Date().toISOString(),
         });
       });
@@ -351,7 +377,7 @@ export const LiveMapScreen: React.FC = () => {
         presenceStatus: isSharingEnabled ? 'ONLINE' : 'SHARING_DISABLED',
         locationStatus: isSharingEnabled ? 'LIVE' : 'SHARING_DISABLED',
         isSharingLocation: isSharingEnabled,
-        markerColor: colors.accentSecondary,
+        markerColor: theme.colors.accentSecondary,
         lastSeenAt: currentUserMapLocation.updatedAt,
       };
 
@@ -697,7 +723,7 @@ export const LiveMapScreen: React.FC = () => {
 
   return (
     <View style={styles.root}>
-      <StatusBar style={mapType === 'satellite' ? 'light' : 'dark'} />
+      <StatusBar style={mapType === 'satellite' || theme.isDark ? 'light' : 'dark'} />
 
       {/* Google Maps Layer (Defaults to Satellite View) */}
       <InteractiveMap
@@ -712,31 +738,44 @@ export const LiveMapScreen: React.FC = () => {
         isFallbackForced={forceFallback}
       />
 
-      {/* Top Overlay: GPS Pill + Map Type Toggle (Satellite | Normal) + Room Selector */}
+      {/* Top Overlay: Stitch Room Switcher Pill + Satellite/Normal Toggle + Floating Action Strip */}
       <SafeAreaView
         edges={['top']}
         pointerEvents="box-none"
         style={styles.topOverlay}
       >
         <View style={styles.topRow}>
-          <View style={[styles.sampleBadge, shadows.card]}>
-            {isLoadingLocation ? (
-              <ActivityIndicator size="small" color={colors.accentSecondary} />
-            ) : (
-              <Ionicons
-                name={mapType === 'satellite' ? 'earth' : 'map-outline'}
-                size={14}
-                color={colors.accentSecondary}
-              />
-            )}
-            <Text style={styles.sampleBadgeText} numberOfLines={1}>
-              {statusPillLabel}
+          <TouchableOpacity
+            activeOpacity={0.85}
+            onPress={() => setRoomDropdownOpen((prev) => !prev)}
+            accessibilityRole="button"
+            accessibilityLabel="Switch crew room"
+            testID="map-room-switcher-pill"
+            style={[styles.roomSwitcherPill, theme.shadows.floating]}
+          >
+            <View
+              style={[
+                styles.liveRoomDot,
+                {
+                  backgroundColor: isSharingEnabled
+                    ? theme.colors.success
+                    : theme.colors.textMuted,
+                },
+              ]}
+            />
+            <Text style={styles.roomSwitcherTitle} numberOfLines={1}>
+              {activeRoom ? activeRoom.name : 'Device GPS'}
             </Text>
-          </View>
+            <Ionicons
+              name={roomDropdownOpen ? 'chevron-up' : 'chevron-down'}
+              size={15}
+              color={theme.colors.textSecondary}
+            />
+          </TouchableOpacity>
 
           {/* Segmented Map Type Toggle: Satellite (default) vs Normal */}
           <View
-            style={[styles.mapTypeToggleGroup, shadows.floating]}
+            style={[styles.mapTypeToggleGroup, theme.shadows.floating]}
             accessibilityLabel="Google Maps layer toggle"
           >
             <TouchableOpacity
@@ -755,8 +794,8 @@ export const LiveMapScreen: React.FC = () => {
                 size={13}
                 color={
                   mapType === 'satellite'
-                    ? colors.onPrimary
-                    : colors.textSecondary
+                    ? theme.colors.onPrimary
+                    : theme.colors.textSecondary
                 }
               />
               <Text
@@ -785,8 +824,8 @@ export const LiveMapScreen: React.FC = () => {
                 size={13}
                 color={
                   mapType === 'standard'
-                    ? colors.onPrimary
-                    : colors.textSecondary
+                    ? theme.colors.onPrimary
+                    : theme.colors.textSecondary
                 }
               />
               <Text
@@ -801,11 +840,96 @@ export const LiveMapScreen: React.FC = () => {
           </View>
         </View>
 
+        {roomDropdownOpen ? (
+          <View style={[styles.roomDropdownMenu, theme.shadows.floating]}>
+            <Text style={styles.roomDropdownHeading}>SELECT CREW ROOM</Text>
+            {rooms.length > 0 ? (
+              rooms.map((room) => {
+                const selected = room.id === activeRoom?.id;
+                return (
+                  <TouchableOpacity
+                    key={room.id}
+                    activeOpacity={0.8}
+                    onPress={() => {
+                      setSelectedRoomId(room.id);
+                      setSelectedUserId(null);
+                      setRoomDropdownOpen(false);
+                      setTimeout(() => mapRef.current?.fitAllMembers(), 100);
+                    }}
+                    style={[
+                      styles.roomDropdownItem,
+                      selected && styles.roomDropdownItemActive,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.roomDropdownIcon,
+                        { backgroundColor: `${room.accentColor}22` },
+                      ]}
+                    >
+                      <Ionicons name={room.iconName} size={15} color={room.accentColor} />
+                    </View>
+                    <View style={styles.roomDropdownTextWrap}>
+                      <Text style={styles.roomDropdownItemTitle} numberOfLines={1}>
+                        {room.name}
+                      </Text>
+                      <Text style={styles.roomDropdownItemMeta}>
+                        {room.memberCount ?? 1} members
+                      </Text>
+                    </View>
+                    {selected ? (
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={18}
+                        color={theme.colors.accentSecondary}
+                      />
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })
+            ) : (
+              <Text style={styles.roomDropdownEmpty}>No crew rooms joined yet.</Text>
+            )}
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => {
+                setRoomDropdownOpen(false);
+                navigation.navigate('CreateJoinRoom', { initialTab: 'create' });
+              }}
+              style={styles.roomDropdownFooterBtn}
+            >
+              <Ionicons
+                name="add-circle-outline"
+                size={16}
+                color={theme.colors.accentSecondary}
+              />
+              <Text style={styles.roomDropdownFooterText}>Create or Join Crew Room</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.roomChipsRow}
         >
+          {(isLoadingLocation || (isSharingEnabled && (!isNetworkConnected || pendingOfflineCount > 0))) ? (
+            <View style={[styles.sampleBadge, theme.shadows.card]}>
+              {isLoadingLocation ? (
+                <ActivityIndicator size="small" color={theme.colors.accentSecondary} />
+              ) : (
+                <Ionicons
+                  name={mapType === 'satellite' ? 'earth' : 'map-outline'}
+                  size={13}
+                  color={theme.colors.accentSecondary}
+                />
+              )}
+              <Text style={styles.sampleBadgeText} numberOfLines={1}>
+                {statusPillLabel}
+              </Text>
+            </View>
+          ) : null}
+
           <TouchableOpacity
             onPress={handleToggleMapSharing}
             disabled={isTogglingSharing}
@@ -815,135 +939,143 @@ export const LiveMapScreen: React.FC = () => {
             }
             style={[
               styles.roomChip,
-              shadows.card,
+              theme.shadows.card,
               isSharingEnabled && {
-                backgroundColor: colors.success,
-                borderColor: colors.success,
+                backgroundColor: theme.colors.success,
+                borderColor: theme.colors.success,
               },
             ]}
           >
             {isTogglingSharing ? (
               <ActivityIndicator
                 size="small"
-                color={isSharingEnabled ? colors.onPrimary : colors.accentSecondary}
+                color={
+                  isSharingEnabled
+                    ? theme.colors.onPrimary
+                    : theme.colors.accentSecondary
+                }
               />
             ) : (
               <Ionicons
                 name={isSharingEnabled ? 'radio' : 'radio-outline'}
                 size={15}
-                color={isSharingEnabled ? colors.onPrimary : colors.accentSecondary}
+                color={
+                  isSharingEnabled
+                    ? theme.colors.onPrimary
+                    : theme.colors.accentSecondary
+                }
               />
             )}
             <Text
               style={[
                 styles.roomChipText,
-                isSharingEnabled && { color: colors.onPrimary },
+                isSharingEnabled && { color: theme.colors.onPrimary },
               ]}
             >
               {isSharingEnabled ? 'Sharing Live • Stop' : 'Start Sharing'}
             </Text>
           </TouchableOpacity>
 
-          {rooms.length > 0 && activeRoom ? (
-            rooms.map((room) => {
-              const active = room.id === activeRoom.id;
-              return (
-                <TouchableOpacity
-                  key={room.id}
-                  onPress={() => {
-                    setSelectedRoomId(room.id);
-                    setSelectedUserId(null);
-                    setTimeout(() => mapRef.current?.fitAllMembers(), 100);
-                  }}
-                  style={[
-                    styles.roomChip,
-                    shadows.card,
-                    active && {
-                      backgroundColor: colors.accentPrimary,
-                      borderColor: colors.accentPrimary,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name={room.iconName}
-                    size={15}
-                    color={active ? colors.onPrimary : room.accentColor}
-                  />
-                  <Text
-                    style={[
-                      styles.roomChipText,
-                      active && { color: colors.onPrimary },
-                    ]}
-                  >
-                    {room.name}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })
+          {activeRoom ? (
+            <TouchableOpacity
+              onPress={() =>
+                navigation.navigate('RoomChat', { roomId: activeRoom.id })
+              }
+              style={[styles.roomChip, theme.shadows.card]}
+            >
+              <Ionicons
+                name="chatbubble-ellipses-outline"
+                size={14}
+                color={theme.colors.accentSecondary}
+              />
+              <Text style={styles.roomChipText}>Crew Chat</Text>
+            </TouchableOpacity>
           ) : (
             <>
               <TouchableOpacity
-                onPress={() => navigation.navigate('CreateRoom')}
-                style={[styles.roomChip, shadows.card]}
+                onPress={() =>
+                  navigation.navigate('CreateJoinRoom', { initialTab: 'create' })
+                }
+                style={[styles.roomChip, theme.shadows.card]}
               >
                 <Ionicons
                   name="add-circle-outline"
                   size={15}
-                  color={colors.accentSecondary}
+                  color={theme.colors.accentSecondary}
                 />
-                <Text style={styles.roomChipText}>Create Crew Room</Text>
+                <Text style={styles.roomChipText}>Create Room</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                onPress={() => navigation.navigate('JoinRoom')}
-                style={[styles.roomChip, shadows.card]}
+                onPress={() =>
+                  navigation.navigate('CreateJoinRoom', { initialTab: 'join' })
+                }
+                style={[styles.roomChip, theme.shadows.card]}
               >
                 <Ionicons
                   name="key-outline"
                   size={15}
-                  color={colors.accentSecondary}
+                  color={theme.colors.accentSecondary}
                 />
-                <Text style={styles.roomChipText}>Join by Code</Text>
+                <Text style={styles.roomChipText}>Join Room</Text>
               </TouchableOpacity>
             </>
           )}
 
-          {Platform.OS === 'web' && currentUserMapLocation ? (
-            <TouchableOpacity
-              onPress={() =>
-                Linking.openURL(
-                  `https://www.google.com/maps/@?api=1&map_action=map&center=${currentUserMapLocation.latitude},${currentUserMapLocation.longitude}&zoom=17&basemap=${
-                    mapType === 'satellite' ? 'satellite' : 'roadmap'
-                  }`
-                )
-              }
-              style={[styles.roomChip, shadows.card]}
-            >
-              <Ionicons
-                name="open-outline"
-                size={14}
-                color={colors.accentSecondary}
-              />
-              <Text style={styles.roomChipText}>Open Google Maps</Text>
-            </TouchableOpacity>
-          ) : null}
-
           <TouchableOpacity
             onPress={() => setForceFallback((prev) => !prev)}
-            style={[styles.roomChip, shadows.card]}
+            accessibilityRole="button"
+            accessibilityLabel={forceFallback ? 'Show Google Map' : 'Show Crew Canvas'}
+            style={[styles.iconChip, theme.shadows.card]}
           >
             <Ionicons
               name={forceFallback ? 'map-outline' : 'grid-outline'}
-              size={14}
-              color={colors.textPrimary}
+              size={15}
+              color={theme.colors.textPrimary}
             />
-            <Text style={styles.roomChipText}>
-              {forceFallback ? 'Google Map' : 'Canvas'}
-            </Text>
           </TouchableOpacity>
         </ScrollView>
 
+        {pinnedTarget ? (
+          <View style={[styles.pinnedBanner, theme.shadows.card]}>
+            <View style={styles.pinnedLeft}>
+              <Ionicons
+                name="pin"
+                size={15}
+                color={theme.colors.accentSecondary}
+              />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.pinnedTitle} numberOfLines={1}>
+                  {pinnedTarget.label}
+                </Text>
+                <Text style={styles.pinnedCoords}>
+                  {formatLatitude(pinnedTarget.latitude, 5)},{' '}
+                  {formatLongitude(pinnedTarget.longitude, 5)}
+                </Text>
+              </View>
+            </View>
+            <TouchableOpacity
+              onPress={() =>
+                mapRef.current?.focusOnLocation(
+                  pinnedTarget.latitude,
+                  pinnedTarget.longitude
+                )
+              }
+              style={styles.pinnedFocusBtn}
+            >
+              <Text style={styles.pinnedFocusText}>Focus</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setPinnedTarget(null)}>
+              <Ionicons
+                name="close"
+                size={16}
+                color={theme.colors.textSecondary}
+              />
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         {statusCardInfo ? (
-          <View style={[styles.gpsStatusCard, shadows.floating]}>
+          <View style={[styles.gpsStatusCard, theme.shadows.floating]}>
             <View style={styles.gpsStatusTextWrap}>
               <Text style={styles.gpsStatusTitle}>{statusCardInfo.title}</Text>
               <Text style={styles.gpsStatusMessage}>
@@ -1034,157 +1166,296 @@ export const LiveMapScreen: React.FC = () => {
   );
 };
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: colors.backgroundPrimary,
-  },
-  topOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 60,
-    paddingHorizontal: spacing.md,
-    paddingTop: spacing.xs,
-    gap: spacing.sm,
-  },
-  topRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  sampleBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.backgroundGlass,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.full,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    flexShrink: 1,
-  },
-  sampleBadgeText: {
-    color: colors.textPrimary,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  mapTypeToggleGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: colors.backgroundGlass,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.full,
-    padding: 3,
-    gap: 2,
-    flexShrink: 0,
-  },
-  mapTypeOption: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radius.full,
-  },
-  mapTypeOptionActive: {
-    backgroundColor: colors.accentPrimary,
-  },
-  mapTypeText: {
-    color: colors.textSecondary,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  mapTypeTextActive: {
-    color: colors.onPrimary,
-  },
-  roomChipsRow: {
-    gap: spacing.sm,
-    paddingVertical: 2,
-  },
-  roomChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.backgroundGlass,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    borderRadius: radius.full,
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-  },
-  roomChipText: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  accuracyChip: {
-    alignSelf: 'flex-start',
-  },
-  gpsStatusCard: {
-    backgroundColor: colors.backgroundGlass,
-    borderWidth: 1,
-    borderColor: colors.borderSubtle,
-    borderRadius: radius.md,
-    padding: spacing.sm + 4,
-    gap: spacing.sm,
-  },
-  gpsStatusTextWrap: {
-    gap: 2,
-  },
-  gpsStatusTitle: {
-    color: colors.textPrimary,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  gpsStatusMessage: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  gpsStatusActions: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    flexWrap: 'wrap',
-  },
-  gpsPrimaryAction: {
-    backgroundColor: colors.accentPrimary,
-    borderRadius: radius.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  gpsPrimaryActionText: {
-    color: colors.onPrimary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  gpsSecondaryAction: {
-    backgroundColor: colors.backgroundSecondary,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: radius.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  gpsSecondaryActionText: {
-    color: colors.textPrimary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  controlsOverlay: {
-    position: 'absolute',
-    right: spacing.md,
-    zIndex: 58,
-  },
-  sheetOverlay: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    zIndex: 55,
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: theme.colors.backgroundPrimary,
+    },
+    topOverlay: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      zIndex: 60,
+      paddingHorizontal: spacing.md,
+      paddingTop: spacing.xs,
+      gap: spacing.sm,
+    },
+    topRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+    },
+    roomSwitcherPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      borderRadius: radius.full,
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      flexShrink: 1,
+    },
+    liveRoomDot: {
+      width: 8,
+      height: 8,
+      borderRadius: radius.full,
+    },
+    roomSwitcherTitle: {
+      color: theme.colors.textPrimary,
+      fontSize: 13,
+      fontWeight: '700',
+      flexShrink: 1,
+    },
+    roomDropdownMenu: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.lg,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      padding: spacing.sm,
+      gap: 4,
+    },
+    roomDropdownHeading: {
+      color: theme.colors.textMuted,
+      fontSize: 10,
+      fontWeight: '700',
+      letterSpacing: 0.9,
+      paddingHorizontal: spacing.sm,
+      paddingTop: 4,
+      paddingBottom: 2,
+    },
+    roomDropdownItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: spacing.xs + 4,
+      borderRadius: radius.md,
+    },
+    roomDropdownItemActive: {
+      backgroundColor: theme.colors.accentSoft,
+    },
+    roomDropdownIcon: {
+      width: 30,
+      height: 30,
+      borderRadius: radius.full,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    roomDropdownTextWrap: {
+      flex: 1,
+    },
+    roomDropdownItemTitle: {
+      color: theme.colors.textPrimary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    roomDropdownItemMeta: {
+      color: theme.colors.textSecondary,
+      fontSize: 11,
+    },
+    roomDropdownEmpty: {
+      color: theme.colors.textSecondary,
+      fontSize: 12,
+      padding: spacing.sm,
+    },
+    roomDropdownFooterBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: spacing.sm,
+      paddingVertical: spacing.xs + 4,
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.divider,
+      marginTop: 2,
+    },
+    roomDropdownFooterText: {
+      color: theme.colors.accentSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    sampleBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      borderRadius: radius.full,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      flexShrink: 1,
+    },
+    sampleBadgeText: {
+      color: theme.colors.textPrimary,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    pinnedBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: spacing.sm,
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1,
+      borderColor: theme.colors.accentSecondary,
+      borderRadius: radius.md,
+      paddingHorizontal: spacing.sm + 4,
+      paddingVertical: spacing.xs + 4,
+    },
+    pinnedLeft: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs + 2,
+    },
+    pinnedTitle: {
+      color: theme.colors.textPrimary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    pinnedCoords: {
+      color: theme.colors.textSecondary,
+      fontSize: 11,
+    },
+    pinnedFocusBtn: {
+      backgroundColor: theme.colors.accentSoft,
+      borderRadius: radius.full,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+    },
+    pinnedFocusText: {
+      color: theme.colors.accentSecondary,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    mapTypeToggleGroup: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: theme.colors.backgroundGlass,
+      borderWidth: 1,
+      borderColor: theme.colors.borderStrong,
+      borderRadius: radius.full,
+      padding: 3,
+      gap: 2,
+      flexShrink: 0,
+    },
+    mapTypeOption: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: radius.full,
+    },
+    mapTypeOptionActive: {
+      backgroundColor: theme.colors.accentPrimary,
+    },
+    mapTypeText: {
+      color: theme.colors.textSecondary,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    mapTypeTextActive: {
+      color: theme.colors.onPrimary,
+    },
+    roomChipsRow: {
+      gap: spacing.sm,
+      paddingVertical: 2,
+    },
+    roomChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      backgroundColor: theme.colors.backgroundGlass,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      borderRadius: radius.full,
+      paddingHorizontal: 13,
+      paddingVertical: 8,
+    },
+    roomChipText: {
+      color: theme.colors.textSecondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    iconChip: {
+      width: 34,
+      height: 34,
+      borderRadius: radius.full,
+      backgroundColor: theme.colors.backgroundGlass,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    accuracyChip: {
+      alignSelf: 'flex-start',
+    },
+    gpsStatusCard: {
+      backgroundColor: theme.colors.backgroundGlass,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      borderRadius: radius.md,
+      padding: spacing.sm + 4,
+      gap: spacing.sm,
+    },
+    gpsStatusTextWrap: {
+      gap: 2,
+    },
+    gpsStatusTitle: {
+      color: theme.colors.textPrimary,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    gpsStatusMessage: {
+      color: theme.colors.textSecondary,
+      fontSize: 12,
+      lineHeight: 17,
+    },
+    gpsStatusActions: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+      flexWrap: 'wrap',
+    },
+    gpsPrimaryAction: {
+      backgroundColor: theme.colors.accentPrimary,
+      borderRadius: radius.sm,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+    },
+    gpsPrimaryActionText: {
+      color: theme.colors.onPrimary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    gpsSecondaryAction: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1,
+      borderColor: theme.colors.borderStrong,
+      borderRadius: radius.sm,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+    },
+    gpsSecondaryActionText: {
+      color: theme.colors.textPrimary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    controlsOverlay: {
+      position: 'absolute',
+      right: spacing.md,
+      zIndex: 58,
+    },
+    sheetOverlay: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: 0,
+      zIndex: 55,
+    },
+  });

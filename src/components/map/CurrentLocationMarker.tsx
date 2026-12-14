@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { colors, radius, shadows } from '../../theme';
+import { AppTheme, radius } from '../../theme';
+import { useTheme } from '../../context/ThemeContext';
 
 interface CurrentLocationMarkerProps {
   initials: string;
@@ -12,7 +13,7 @@ interface CurrentLocationMarkerProps {
 
 /**
  * Theme-aligned current-device GPS marker rendered on Google Maps.
- * Preserves FindMyCrew's existing warm sage and charcoal palette.
+ * Preserves FindMyCrew's existing warm sage and charcoal palette across light/dark modes.
  */
 export const CurrentLocationMarker: React.FC<CurrentLocationMarkerProps> = ({
   initials,
@@ -21,6 +22,8 @@ export const CurrentLocationMarker: React.FC<CurrentLocationMarkerProps> = ({
   isSelected = false,
   onPress,
 }) => {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const [imageError, setImageError] = useState(false);
 
   useEffect(() => {
@@ -28,6 +31,9 @@ export const CurrentLocationMarker: React.FC<CurrentLocationMarkerProps> = ({
   }, [profileImageUrl]);
 
   const showPhoto = Boolean(profileImageUrl && !imageError);
+  const circleBg = theme.isDark
+    ? theme.colors.backgroundCard
+    : theme.colors.accentSecondary;
 
   return (
     <TouchableOpacity
@@ -40,9 +46,11 @@ export const CurrentLocationMarker: React.FC<CurrentLocationMarkerProps> = ({
         style={[
           styles.outerPulse,
           {
-            borderColor: isSelected ? colors.accentSecondary : colors.accentPrimary,
+            borderColor: isSelected
+              ? theme.colors.accentSecondary
+              : theme.colors.accentPrimary,
             backgroundColor: isSelected
-              ? 'rgba(45, 64, 46, 0.22)'
+              ? 'rgba(145, 184, 154, 0.28)'
               : 'rgba(120, 149, 121, 0.24)',
           },
         ]}
@@ -50,10 +58,12 @@ export const CurrentLocationMarker: React.FC<CurrentLocationMarkerProps> = ({
         <View
           style={[
             styles.circle,
-            shadows.floating,
+            theme.shadows.floating,
             {
-              backgroundColor: colors.accentSecondary,
-              borderColor: colors.white,
+              backgroundColor: circleBg,
+              borderColor: theme.isDark
+                ? theme.colors.accentSecondary
+                : theme.colors.white,
               transform: [{ scale: isSelected ? 1.1 : 1 }],
             },
           ]}
@@ -72,22 +82,31 @@ export const CurrentLocationMarker: React.FC<CurrentLocationMarkerProps> = ({
         </View>
       </View>
 
-      <View style={styles.pointer} />
+      <View
+        style={[
+          styles.pointer,
+          {
+            borderTopColor: theme.isDark
+              ? theme.colors.accentSecondary
+              : theme.colors.accentSecondary,
+          },
+        ]}
+      />
 
       <View
         style={[
           styles.labelPill,
-          shadows.card,
+          theme.shadows.card,
           isSelected && {
-            backgroundColor: colors.accentSoft,
-            borderColor: colors.accentPrimary,
+            backgroundColor: theme.colors.accentSoft,
+            borderColor: theme.colors.accentPrimary,
           },
         ]}
       >
         <Text
           style={[
             styles.labelText,
-            isSelected && { color: colors.onPrimarySoft },
+            isSelected && { color: theme.colors.onPrimarySoft },
           ]}
           numberOfLines={1}
         >
@@ -98,69 +117,70 @@ export const CurrentLocationMarker: React.FC<CurrentLocationMarkerProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
-  container: {
-    alignItems: 'center',
-  },
-  outerPulse: {
-    padding: 6,
-    borderRadius: radius.full,
-    borderWidth: 1.5,
-  },
-  circle: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.full,
-    borderWidth: 3,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-  },
-  avatarImage: {
-    width: 38,
-    height: 38,
-    borderRadius: radius.full,
-  },
-  initials: {
-    color: colors.white,
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  liveDot: {
-    position: 'absolute',
-    top: -1,
-    right: -1,
-    width: 12,
-    height: 12,
-    borderRadius: radius.full,
-    backgroundColor: colors.success,
-    borderWidth: 2,
-    borderColor: colors.white,
-  },
-  pointer: {
-    width: 0,
-    height: 0,
-    borderLeftWidth: 6,
-    borderRightWidth: 6,
-    borderTopWidth: 7,
-    borderLeftColor: 'transparent',
-    borderRightColor: 'transparent',
-    borderTopColor: colors.accentSecondary,
-    marginTop: -2,
-  },
-  labelPill: {
-    marginTop: 3,
-    backgroundColor: colors.backgroundSecondary,
-    borderWidth: 1,
-    borderColor: colors.accentPrimary,
-    borderRadius: radius.full,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    maxWidth: 110,
-  },
-  labelText: {
-    color: colors.accentSecondary,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-});
+const createStyles = (theme: AppTheme) =>
+  StyleSheet.create({
+    container: {
+      alignItems: 'center',
+    },
+    outerPulse: {
+      padding: 6,
+      borderRadius: radius.full,
+      borderWidth: 1.5,
+    },
+    circle: {
+      width: 44,
+      height: 44,
+      borderRadius: radius.full,
+      borderWidth: 3,
+      alignItems: 'center',
+      justifyContent: 'center',
+      position: 'relative',
+    },
+    avatarImage: {
+      width: 38,
+      height: 38,
+      borderRadius: radius.full,
+    },
+    initials: {
+      color: theme.colors.white,
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    liveDot: {
+      position: 'absolute',
+      top: -1,
+      right: -1,
+      width: 12,
+      height: 12,
+      borderRadius: radius.full,
+      backgroundColor: theme.colors.success,
+      borderWidth: 2,
+      borderColor: theme.colors.white,
+    },
+    pointer: {
+      width: 0,
+      height: 0,
+      borderLeftWidth: 6,
+      borderRightWidth: 6,
+      borderTopWidth: 7,
+      borderLeftColor: 'transparent',
+      borderRightColor: 'transparent',
+      borderTopColor: theme.colors.accentSecondary,
+      marginTop: -2,
+    },
+    labelPill: {
+      marginTop: 3,
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1,
+      borderColor: theme.colors.accentPrimary,
+      borderRadius: radius.full,
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      maxWidth: 110,
+    },
+    labelText: {
+      color: theme.colors.accentSecondary,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+  });

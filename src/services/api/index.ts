@@ -2,6 +2,7 @@ export * from './apiContracts';
 export * from './httpClient';
 export * from './restAuthClient';
 export * from './roomApi';
+export * from './chatApi';
 export * from './invitationApi';
 export * from './memberApi';
 export * from './locationApi';

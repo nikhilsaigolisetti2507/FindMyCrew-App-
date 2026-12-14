@@ -32,6 +32,8 @@ interface RegisterInput {
   email: string;
   password: string;
   avatarColor?: string;
+  profileImageUrl?: string | null;
+  termsAccepted?: boolean;
 }
 
 interface UpdateProfileInput {
@@ -40,6 +42,7 @@ interface UpdateProfileInput {
   bio?: string;
   avatarColor?: string;
   profileImageUrl?: string | null;
+  sharingPrecision?: 'PRECISE' | 'APPROXIMATE';
 }
 
 interface AuthContextValue {
@@ -178,6 +181,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         email: input.email,
         password: input.password,
         avatarColor: input.avatarColor,
+        profileImageUrl: input.profileImageUrl ?? null,
+        termsAccepted: input.termsAccepted,
       });
       setUser(response.user);
       setHasCompletedOnboarding(true);
@@ -225,6 +230,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
           bio: input.bio?.trim(),
           avatarColor: input.avatarColor,
           profileImageUrl: input.profileImageUrl,
+          sharingPrecision: input.sharingPrecision,
         });
         setUser(updated);
         return updated;

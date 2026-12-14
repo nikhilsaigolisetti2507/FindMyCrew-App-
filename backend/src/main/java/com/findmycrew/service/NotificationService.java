@@ -176,6 +176,16 @@ public class NotificationService {
 
     @Transactional
     public void notifyRoomInvitation(Room room, User invitedUser, User inviter) {
+        notifyRoomInvitation(room, invitedUser, inviter, null);
+    }
+
+    @Transactional
+    public void notifyRoomInvitation(
+        Room room,
+        User invitedUser,
+        User inviter,
+        UUID invitationId
+    ) {
         if (room == null || invitedUser == null || inviter == null) {
             return;
         }
@@ -190,8 +200,104 @@ public class NotificationService {
             "Room Invitation",
             inviter.getFullName() + " invited you to join " + room.getRoomName() + ".",
             "invite:" + room.getId() + ":" + invitedUser.getId(),
-            1L
+            1L,
+            invitationId,
+            null,
+            "PENDING"
         );
+    }
+
+    @Transactional
+    public void notifyJoinRequest(Room room, User requester, List<RoomMember> admins) {
+        if (room == null || requester == null || admins == null || admins.isEmpty()) {
+            return;
+        }
+        List<User> recipients = admins.stream()
+            .map(RoomMember::getUser)
+            .filter(u -> !u.getId().equals(requester.getId()))
+            .toList();
+        createNotificationForUsers(
+            recipients,
+            requester,
+            room,
+            NotificationEventType.JOIN_REQUEST,
+            "Join Request",
+            requester.getFullName() + " requested to join " + room.getRoomName() + ".",
+            "join-req:" + room.getId() + ":" + requester.getId(),
+            1L,
+            null,
+            requester.getId(),
+            "PENDING"
+        );
+    }
+
+    @Transactional
+    public void notifyJoinApproved(Room room, User requester, User approver) {
+        if (room == null || requester == null) {
+            return;
+        }
+        createNotificationForUsers(
+            List.of(requester),
+            approver,
+            room,
+            NotificationEventType.JOIN_APPROVED,
+            "Request Approved",
+            "You were approved to join " + room.getRoomName() + ".",
+            null,
+            0L
+        );
+    }
+
+    @Transactional
+    public void notifyJoinDeclined(Room room, User requester, User admin) {
+        if (room == null || requester == null) {
+            return;
+        }
+        createNotificationForUsers(
+            List.of(requester),
+            admin,
+            room,
+            NotificationEventType.JOIN_DECLINED,
+            "Request Declined",
+            "Your request to join " + room.getRoomName() + " was declined.",
+            null,
+            0L
+        );
+    }
+
+    @Transactional
+    public void notifyLowSignalAlert(User actor, Room room, List<RoomMember> peers, String detailMessage) {
+        if (actor == null || room == null || peers == null || detailMessage == null) {
+            return;
+        }
+        List<User> recipients = peers.stream()
+            .map(RoomMember::getUser)
+            .filter(u -> !u.getId().equals(actor.getId()))
+            .toList();
+        createNotificationForUsers(
+            recipients,
+            actor,
+            room,
+            NotificationEventType.LOW_SIGNAL_ALERT,
+            "Low-signal alert",
+            detailMessage,
+            "low-signal:" + room.getId() + ":" + actor.getId(),
+            15L
+        );
+    }
+
+    @Transactional
+    public void markInvitationAction(UUID recipientId, UUID invitationId, String status) {
+        if (recipientId != null && invitationId != null && status != null) {
+            notificationRepository.updateActionStatusByInvitationId(recipientId, invitationId, status);
+        }
+    }
+
+    @Transactional
+    public void markJoinRequestAction(UUID roomId, UUID requesterUserId, String status) {
+        if (roomId != null && requesterUserId != null && status != null) {
+            notificationRepository.updateJoinRequestActionStatus(roomId, requesterUserId, status);
+        }
     }
 
     @Transactional
@@ -347,6 +453,34 @@ public class NotificationService {
         String dedupKey,
         long cooldownMinutes
     ) {
+        createNotificationForUsers(
+            recipients,
+            actor,
+            room,
+            eventType,
+            title,
+            body,
+            dedupKey,
+            cooldownMinutes,
+            null,
+            null,
+            null
+        );
+    }
+
+    private void createNotificationForUsers(
+        Collection<User> recipients,
+        User actor,
+        Room room,
+        NotificationEventType eventType,
+        String title,
+        String body,
+        String dedupKey,
+        long cooldownMinutes,
+        UUID relatedInvitationId,
+        UUID relatedUserId,
+        String actionStatus
+    ) {
         if (recipients == null || recipients.isEmpty()) {
             return;
         }
@@ -378,6 +512,9 @@ public class NotificationService {
             notification.setTitle(title);
             notification.setBody(body);
             notification.setDedupKey(dedupKey);
+            notification.setRelatedInvitationId(relatedInvitationId);
+            notification.setRelatedUserId(relatedUserId);
+            notification.setActionStatus(actionStatus);
             notification.setRead(false);
             UserNotification saved = notificationRepository.save(notification);
 
@@ -398,8 +535,9 @@ public class NotificationService {
             return false;
         }
         return switch (type) {
-            case ROOM_INVITATION, MEMBER_JOINED, MEMBER_LEFT, MEMBER_REMOVED -> pref.isRoomMembershipAlerts();
-            case SHARING_STARTED, SHARING_STOPPED -> pref.isLocationSharingAlerts();
+            case ROOM_INVITATION, MEMBER_JOINED, MEMBER_LEFT, MEMBER_REMOVED,
+                 JOIN_REQUEST, JOIN_APPROVED, JOIN_DECLINED -> pref.isRoomMembershipAlerts();
+            case SHARING_STARTED, SHARING_STOPPED, LOW_SIGNAL_ALERT -> pref.isLocationSharingAlerts();
             case LOCATION_RECOVERED_AFTER_SYNC -> pref.isOfflineSyncAlerts();
             case MEMBER_EXTENDED_OFFLINE -> pref.isExtendedOfflineAlerts();
         };
