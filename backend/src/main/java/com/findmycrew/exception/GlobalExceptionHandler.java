@@ -23,6 +23,8 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -162,6 +164,49 @@ public class GlobalExceptionHandler {
         HttpServletRequest request
     ) {
         return build(HttpStatus.NOT_FOUND, ex.getCode(), ex.getMessage(), request.getRequestURI(), null);
+    }
+
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiErrorResponse> handleMaxUploadSize(
+        MaxUploadSizeExceededException ex,
+        HttpServletRequest request
+    ) {
+        return build(
+            HttpStatus.PAYLOAD_TOO_LARGE,
+            "MEDIA_TOO_LARGE",
+            "Image size must not exceed 5 MB. Compress large images before uploading.",
+            request.getRequestURI(),
+            null
+        );
+    }
+
+    @ExceptionHandler(MultipartException.class)
+    public ResponseEntity<ApiErrorResponse> handleMultipartError(
+        MultipartException ex,
+        HttpServletRequest request
+    ) {
+        return build(
+            HttpStatus.BAD_REQUEST,
+            "INVALID_MEDIA",
+            "Invalid image upload request payload.",
+            request.getRequestURI(),
+            null
+        );
+    }
+
+    @ExceptionHandler(EmailDeliveryException.class)
+    public ResponseEntity<ApiErrorResponse> handleEmailDelivery(
+        EmailDeliveryException ex,
+        HttpServletRequest request
+    ) {
+        log.error("Email delivery failed for {}: {}", request.getRequestURI(), ex.getMessage());
+        return build(
+            HttpStatus.SERVICE_UNAVAILABLE,
+            ex.getCode(),
+            ex.getMessage(),
+            request.getRequestURI(),
+            null
+        );
     }
 
     @ExceptionHandler({

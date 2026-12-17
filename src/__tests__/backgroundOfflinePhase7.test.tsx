@@ -387,6 +387,20 @@ describe('Phase 7 Native Background Tracking, Offline GPS Buffering & Auto-Sync'
     });
 
     await act(async () => {
+      // Foreground-only sharing works when backgroundTrackingEnabled === false without auto-starting TaskManager
+      const fgStarted = await exposedSync!.startLocationSharing();
+      expect(fgStarted).toBe(true);
+    });
+    expect(ExpoLocation.startLocationUpdatesAsync).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await exposedSync!.setBackgroundTrackingEnabled?.(true);
+      await exposedSync!.stopLocationSharing();
+    });
+    (locationApiService.startSharing as jest.Mock).mockClear();
+    (locationApiService.stopSharing as jest.Mock).mockClear();
+
+    await act(async () => {
       const started = await exposedSync!.startLocationSharing();
       expect(started).toBe(true);
     });

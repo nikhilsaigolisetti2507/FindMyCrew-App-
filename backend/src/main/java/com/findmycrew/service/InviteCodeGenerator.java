@@ -38,11 +38,37 @@ public class InviteCodeGenerator {
         if (rawCode == null) {
             return "";
         }
-        String alnum = rawCode.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+        String candidate = extractCandidateFromPayload(rawCode);
+        String alnum = candidate.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
         if (alnum.length() == 8) {
             return alnum.substring(0, 4) + "-" + alnum.substring(4);
         }
-        return rawCode.trim().toUpperCase(Locale.ROOT);
+        return candidate.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static String extractCandidateFromPayload(String rawInput) {
+        String trimmed = rawInput.trim();
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+            java.util.regex.Matcher jsonMatcher = java.util.regex.Pattern
+                .compile("\"(?:invitationCode|inviteCode|code)\"\\s*:\\s*\"([^\"]+)\"", java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(trimmed);
+            if (jsonMatcher.find()) {
+                return jsonMatcher.group(1).trim();
+            }
+        }
+        java.util.regex.Matcher queryMatcher = java.util.regex.Pattern
+            .compile("(?:[?&](?:code|inviteCode|invitationCode)=)([A-Za-z0-9-]+)", java.util.regex.Pattern.CASE_INSENSITIVE)
+            .matcher(trimmed);
+        if (queryMatcher.find()) {
+            return queryMatcher.group(1).trim();
+        }
+        java.util.regex.Matcher pathMatcher = java.util.regex.Pattern
+            .compile("(?:/join/|://join/)([A-Za-z0-9-]+)", java.util.regex.Pattern.CASE_INSENSITIVE)
+            .matcher(trimmed);
+        if (pathMatcher.find()) {
+            return pathMatcher.group(1).trim();
+        }
+        return trimmed;
     }
 
     private String randomFormattedCode() {

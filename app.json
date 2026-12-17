@@ -2,8 +2,9 @@
   "expo": {
     "name": "FindMyCrew",
     "slug": "FindMyCrew",
+    "scheme": "findmycrew",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#F8F7F2",
@@ -14,6 +15,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.findmycrew.app",
       "infoPlist": {
+        "NSCameraUsageDescription": "FindMyCrew needs camera access to take photos in group chats and scan room QR invitations.",
+        "NSPhotoLibraryUsageDescription": "FindMyCrew needs photo library access to choose photos for group chats and update your profile picture.",
         "NSLocationWhenInUseUsageDescription": "FindMyCrew needs access to your location so you can see your position on the map and share your location with your selected crew when you choose to enable sharing.",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "FindMyCrew uses background location only while you explicitly enable location sharing so your crew continues to receive your position when the app is minimized.",
         "NSLocationAlwaysUsageDescription": "FindMyCrew uses background location only while you explicitly enable location sharing.",
@@ -35,7 +38,9 @@
         "android.permission.RECEIVE_BOOT_COMPLETED",
         "android.permission.WAKE_LOCK",
         "android.permission.INTERNET",
-        "android.permission.ACCESS_NETWORK_STATE"
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.CAMERA",
+        "android.permission.READ_MEDIA_IMAGES"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#F8F7F2",
@@ -43,7 +48,28 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "findmycrew.app",
+              "pathPrefix": "/reset-password"
+            },
+            {
+              "scheme": "findmycrew",
+              "host": "reset-password"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png",
@@ -68,6 +94,19 @@
         "expo-notifications",
         {
           "defaultChannel": "findmycrew-live-location"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "FindMyCrew needs camera access to capture photos for group chat.",
+          "photosPermission": "FindMyCrew needs photo library access to share images and choose profile pictures."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "FindMyCrew needs camera access to scan room QR invitation codes."
         }
       ]
     ]

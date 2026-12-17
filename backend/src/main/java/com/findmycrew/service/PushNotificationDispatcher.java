@@ -55,10 +55,22 @@ public class PushNotificationDispatcher {
 
         UUID roomId = notification.getRoom() != null ? notification.getRoom().getId() : null;
         for (PushDeviceToken device : deviceTokens) {
+            String rawToken = device.getPushToken();
+            if (rawToken == null || rawToken.isBlank()) {
+                continue;
+            }
+            boolean isExpoToken = rawToken.startsWith("ExponentPushToken[")
+                || rawToken.startsWith("ExpoPushToken[")
+                || "EXPO_PUSH".equalsIgnoreCase(device.getProvider());
+            if (!isExpoToken) {
+                log.debug("Skipping non-Expo push token for Expo Push endpoint platform={} provider={}",
+                    device.getPlatform(), device.getProvider());
+                continue;
+            }
             try {
                 // Strictly privacy-safe payload: NO latitude, longitude, address, or telemetry fields
                 Map<String, Object> payload = Map.of(
-                    "to", device.getPushToken(),
+                    "to", rawToken,
                     "title", notification.getTitle(),
                     "body", notification.getBody(),
                     "sound", "default",

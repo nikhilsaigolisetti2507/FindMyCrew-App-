@@ -62,6 +62,9 @@ public class User {
     @Column(name = "sharing_precision", nullable = false, length = 16)
     private String sharingPrecision = "PRECISE";
 
+    @Column(name = "active_session_id", length = 64)
+    private String activeSessionId;
+
     @PrePersist
     protected void onCreate() {
         Instant now = Instant.now();
@@ -182,5 +185,13 @@ public class User {
 
     public void setSharingPrecision(String sharingPrecision) {
         this.sharingPrecision = sharingPrecision;
+    }
+
+    public String getActiveSessionId() {
+        return activeSessionId;
+    }
+
+    public void setActiveSessionId(String activeSessionId) {
+        this.activeSessionId = activeSessionId;
     }
 }

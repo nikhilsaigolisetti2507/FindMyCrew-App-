@@ -1,4 +1,8 @@
 spring:
+  config:
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:./backend/.env[.properties]
   datasource:
     url: jdbc:h2:file:./data/findmycrew;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH
     driver-class-name: org.h2.Driver
@@ -10,14 +14,40 @@ spring:
   h2:
     console:
       enabled: false
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_APP_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+            required: true
+          connectiontimeout: 15000
+          timeout: 15000
+          writetimeout: 15000
+          ssl:
+            protocols: TLSv1.2 TLSv1.3
+            trust: ${MAIL_HOST:smtp.gmail.com}
 
 app:
+  version: ${APP_PUBLIC_VERSION:2.4.0}
+  download:
+    android-apk-path: ${ANDROID_APK_PATH:./releases/FindMyCrew.apk}
+    android-apk-filename: ${ANDROID_APK_FILENAME:FindMyCrew.apk}
   jwt:
     # Development-only fallback secret; always override JWT_SECRET in production
     secret: ${JWT_SECRET:findmycrew-dev-only-jwt-secret-key-minimum-32-chars-2026}
     expiration-ms: ${JWT_EXPIRATION_MS:86400000}
+  auth:
+    reset-password-url: ${FRONTEND_RESET_PASSWORD_URL:http://localhost:8081/reset-password}
+    reset-token-expiry-minutes: ${RESET_TOKEN_EXPIRY_MINUTES:30}
+    expose-dev-reset-token: ${EXPOSE_DEV_RESET_TOKEN:false}
   demo:
-    enabled: ${DEMO_AUTH_ENABLED:true}
+    enabled: ${DEMO_AUTH_ENABLED:false}
     email: ${DEMO_USER_EMAIL:alex@findmycrew.app}
     password: ${DEMO_USER_PASSWORD:crewpass123}
     full-name: Alex Mercer
@@ -25,16 +55,5 @@ app:
   cors:
     frontend-tunnel-origin: ${FRONTEND_TUNNEL_ORIGIN:}
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:*,http://127.0.0.1:*,http://localhost:8081,http://127.0.0.1:8081,http://localhost:8082,http://127.0.0.1:8082,http://localhost:19006,http://localhost:3000,https://findmycrew.app,https://*.devtunnels.ms,https://*.ngrok-free.app,https://*.ngrok.io,http://192.168.*:*,http://10.*:*,http://172.*:*}
-
-spring:
   mail:
-    host: smtp.gmail.com
-    port: 587
-    username: findmycreww@gmail.com
-    password: pkbb xmgx uvxf mswl
-    properties:
-      mail:
-        smtp:
-          auth: true
-          starttls:
-            enable: true
+    from: ${MAIL_FROM:}

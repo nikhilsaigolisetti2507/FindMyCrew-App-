@@ -12,12 +12,18 @@ import {
   ChatRoomSummary,
   RoomChatEvent,
   RoomChatMessage,
+  RoomChatMessageReply,
+  RoomMessageDeleteScope,
+  RoomMessageInfo,
   WebSocketConnectionState,
 } from '../types';
 import {
   ApiRequestError,
   chatApiService,
+  chatStateStorage,
   locationWebSocketClient,
+  RoomReadingPosition,
+  smartNotificationService,
 } from '../services';
 import { useAuth } from './AuthContext';
 import { useCrew } from './CrewContext';
@@ -43,18 +49,25 @@ interface RoomPaginationState {
 }
 
 export interface SendChatAttachmentOptions {
-  messageType?: 'TEXT' | 'IMAGE' | 'LOCATION_PIN';
+  messageType?: 'TEXT' | 'IMAGE' | 'LOCATION_PIN' | 'DESTINATION';
   mediaUrl?: string;
+  thumbnailUrl?: string;
+  mediaWidth?: number | null;
+  mediaHeight?: number | null;
+  mediaSizeBytes?: number | null;
   latitude?: number;
   longitude?: number;
   locationAccuracy?: number | null;
   placeLabel?: string;
+  replyToMessageId?: string;
+  replyTo?: RoomChatMessageReply | null;
 }
 
 interface ChatContextValue {
   chatRooms: ChatRoomSummary[];
   messagesByRoomId: Record<string, RoomChatMessage[]>;
   paginationByRoomId: Record<string, RoomPaginationState>;
+  readingPositionByRoomId: Record<string, RoomReadingPosition>;
   isLoadingRooms: boolean;
   roomsError: Error | null;
   roomsErrorDetails: ChatErrorDetails | null;
@@ -82,7 +95,30 @@ interface ChatContextValue {
   retryFailedMessage: (roomId: string, clientMessageId: string) => Promise<void>;
   retryWebSocketConnection: () => Promise<void>;
   markRoomRead: (roomId: string, upToSeq?: number) => Promise<void>;
+  deleteRoomMessage: (
+    roomId: string,
+    messageId: string,
+    scope: RoomMessageDeleteScope
+  ) => Promise<void>;
+  clearRoomChat: (roomId: string) => Promise<void>;
+  getRoomMessageInfo: (
+    roomId: string,
+    messageId: string
+  ) => Promise<RoomMessageInfo>;
+  subscribeRoomChatEvents: (
+    roomId: string,
+    listener: (event: RoomChatEvent) => void
+  ) => () => void;
   setActiveChatRoomId: (roomId: string | null) => void;
+  saveRoomReadingPosition: (
+    roomId: string,
+    pos: {
+      lastVisibleMessageId: string | null;
+      lastVisibleMessageSeq: number | null;
+      scrollOffset: number;
+      atBottom: boolean;
+    }
+  ) => void;
   enterChatScreen: () => void;
   leaveChatScreen: () => void;
 }
@@ -91,6 +127,7 @@ const DEFAULT_CHAT_CONTEXT: ChatContextValue = {
   chatRooms: [],
   messagesByRoomId: {},
   paginationByRoomId: {},
+  readingPositionByRoomId: {},
   isLoadingRooms: false,
   roomsError: null,
   roomsErrorDetails: null,
@@ -111,7 +148,14 @@ const DEFAULT_CHAT_CONTEXT: ChatContextValue = {
   retryFailedMessage: async () => undefined,
   retryWebSocketConnection: async () => undefined,
   markRoomRead: async () => undefined,
+  deleteRoomMessage: async () => undefined,
+  clearRoomChat: async () => undefined,
+  getRoomMessageInfo: async () => {
+    throw new Error('ChatProvider is not mounted.');
+  },
+  subscribeRoomChatEvents: () => () => undefined,
   setActiveChatRoomId: () => undefined,
+  saveRoomReadingPosition: () => undefined,
   enterChatScreen: () => undefined,
   leaveChatScreen: () => undefined,
 };
@@ -253,6 +297,9 @@ export function mergeChatMessages(
     const idx = result.findIndex(
       (item) =>
         item.id === nextMsg.id ||
+        (nextMsg.messageSeq > 0 &&
+          item.messageSeq > 0 &&
+          item.messageSeq === nextMsg.messageSeq) ||
         (Boolean(item.clientMessageId) &&
           Boolean(nextMsg.clientMessageId) &&
           item.clientMessageId === nextMsg.clientMessageId)
@@ -270,10 +317,31 @@ export function mergeChatMessages(
             : nextMsg.deliveryStatus
           : nextMsg.deliveryStatus;
 
+      const isDeletedForEveryone =
+        Boolean(nextMsg.deletedForEveryone) ||
+        Boolean(current.deletedForEveryone);
+
       result[idx] = {
         ...current,
         ...nextMsg,
         deliveryStatus: mergedStatus,
+        ...(isDeletedForEveryone
+          ? {
+              deletedForEveryone: true,
+              deletedAt: nextMsg.deletedAt ?? current.deletedAt ?? null,
+              messageType: 'TEXT' as const,
+              content: 'This message was deleted',
+              mediaUrl: null,
+              thumbnailUrl: null,
+              mediaWidth: null,
+              mediaHeight: null,
+              mediaSizeBytes: null,
+              latitude: null,
+              longitude: null,
+              locationAccuracy: null,
+              placeLabel: null,
+            }
+          : {}),
       };
     } else {
       result.push(nextMsg);
@@ -326,6 +394,9 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
   const [paginationByRoomId, setPaginationByRoomId] = useState<
     Record<string, RoomPaginationState>
   >({});
+  const [readingPositionByRoomId, setReadingPositionByRoomId] = useState<
+    Record<string, RoomReadingPosition>
+  >({});
   const [isLoadingRooms, setIsLoadingRooms] = useState(false);
   const [roomsError, setRoomsError] = useState<Error | null>(null);
   const [roomsErrorDetails, setRoomsErrorDetails] =
@@ -355,8 +426,17 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
   const chatSurfaceCountRef = useRef(0);
   const paginationRef = useRef(paginationByRoomId);
   paginationRef.current = paginationByRoomId;
+  const messagesRef = useRef(messagesByRoomId);
+  messagesRef.current = messagesByRoomId;
+  const readingPositionRef = useRef(readingPositionByRoomId);
+  readingPositionRef.current = readingPositionByRoomId;
+  const threadPersistTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
+    new Map()
+  );
   const userRef = useRef(user);
   userRef.current = user;
+  const isAuthenticatedRef = useRef(isAuthenticated);
+  isAuthenticatedRef.current = isAuthenticated;
   const chatRoomsRef = useRef<ChatRoomSummary[]>(chatRooms);
   chatRoomsRef.current = chatRooms;
   const isNetworkConnectedRef = useRef(isNetworkConnected);
@@ -382,6 +462,10 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
     >
   >(new Map());
   const chatUnsubByRoomRef = useRef<Map<string, () => void>>(new Map());
+  const hiddenMessageIdsRef = useRef<Set<string>>(new Set());
+  const roomEventListenersRef = useRef<
+    Map<string, Set<(event: RoomChatEvent) => void>>
+  >(new Map());
 
   const clearConnectedBannerTimer = useCallback(() => {
     if (connectedBannerTimerRef.current) {
@@ -395,6 +479,8 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => {
       isMountedRef.current = false;
       clearConnectedBannerTimer();
+      threadPersistTimersRef.current.forEach((timer) => clearTimeout(timer));
+      threadPersistTimersRef.current.clear();
       pendingClientAcksRef.current.forEach((entry) => {
         clearTimeout(entry.timer);
       });
@@ -404,8 +490,74 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [clearConnectedBannerTimer]);
 
+  const schedulePersistThread = useCallback((roomId: string) => {
+    const uid = userRef.current?.id;
+    if (!uid || !roomId) return;
+    const prevTimer = threadPersistTimersRef.current.get(roomId);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+    }
+    const timer = setTimeout(() => {
+      threadPersistTimersRef.current.delete(roomId);
+      const latestUid = userRef.current?.id;
+      if (!latestUid) return;
+      const roomMsgs = messagesRef.current[roomId] ?? [];
+      const roomPage = paginationRef.current[roomId] ?? {
+        hasMore: false,
+        nextCursorSeq: null,
+      };
+      chatStateStorage
+        .saveRoomThreadCache(latestUid, roomId, {
+          messages: roomMsgs,
+          hasMore: roomPage.hasMore,
+          nextCursorSeq: roomPage.nextCursorSeq,
+          updatedAt: new Date().toISOString(),
+        })
+        .catch(() => undefined);
+    }, 180);
+    threadPersistTimersRef.current.set(roomId, timer);
+  }, []);
+
+  const saveRoomReadingPosition = useCallback(
+    (
+      roomId: string,
+      pos: {
+        lastVisibleMessageId: string | null;
+        lastVisibleMessageSeq: number | null;
+        scrollOffset: number;
+        atBottom: boolean;
+      }
+    ) => {
+      if (!roomId) return;
+      const fullPos: RoomReadingPosition = {
+        roomId,
+        lastVisibleMessageId: pos.lastVisibleMessageId,
+        lastVisibleMessageSeq: pos.lastVisibleMessageSeq,
+        scrollOffset: Math.max(0, Math.round(pos.scrollOffset)),
+        atBottom: Boolean(pos.atBottom),
+        updatedAt: new Date().toISOString(),
+      };
+      readingPositionRef.current = {
+        ...readingPositionRef.current,
+        [roomId]: fullPos,
+      };
+      setReadingPositionByRoomId((prev) => ({
+        ...prev,
+        [roomId]: fullPos,
+      }));
+      const uid = userRef.current?.id;
+      if (uid) {
+        chatStateStorage
+          .saveReadingPosition(uid, roomId, fullPos)
+          .catch(() => undefined);
+      }
+    },
+    []
+  );
+
   const setActiveChatRoomId = useCallback((roomId: string | null) => {
     activeChatRoomIdRef.current = roomId;
+    smartNotificationService?.setActiveChatRoomId?.(roomId);
     setActiveChatRoomIdState(roomId);
   }, []);
 
@@ -509,8 +661,11 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
         return existing;
       }
 
+      const hasCached = (messagesRef.current[roomId]?.length ?? 0) > 0;
+      const silentMode = Boolean(options.silent) || hasCached;
+
       const task = (async () => {
-        if (!options.silent && isMountedRef.current) {
+        if (!silentMode && isMountedRef.current) {
           setIsLoadingMessagesByRoomId((prev) => ({ ...prev, [roomId]: true }));
           setMessagesErrorByRoomId((prev) => ({ ...prev, [roomId]: null }));
         }
@@ -521,17 +676,49 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
           });
           if (!isMountedRef.current) return;
 
+          const visibleIncoming = history.messages.filter(
+            (m) => !hiddenMessageIdsRef.current.has(m.id)
+          );
+          const mergedRoomMsgs = mergeChatMessages(
+            (messagesRef.current[roomId] ?? []).filter(
+              (m) => !hiddenMessageIdsRef.current.has(m.id)
+            ),
+            visibleIncoming
+          );
+          messagesRef.current = {
+            ...messagesRef.current,
+            [roomId]: mergedRoomMsgs,
+          };
           setMessagesByRoomId((prev) => ({
             ...prev,
-            [roomId]: mergeChatMessages(prev[roomId] ?? [], history.messages),
+            [roomId]: mergeChatMessages(
+              (prev[roomId] ?? []).filter(
+                (m) => !hiddenMessageIdsRef.current.has(m.id)
+              ),
+              visibleIncoming
+            ),
           }));
-          setPaginationByRoomId((prev) => ({
-            ...prev,
-            [roomId]: {
-              hasMore: history.hasMore,
-              nextCursorSeq: history.nextCursorSeq,
-            },
-          }));
+          setPaginationByRoomId((prev) => {
+            const existingPage = prev[roomId];
+            // If user already paginated older messages in this room, keep their earlier cursor so older pages aren't lost
+            const earliestLoadedSeq = mergedRoomMsgs.find((m) => m.messageSeq > 0)?.messageSeq ?? null;
+            const keepOlderCursor =
+              existingPage &&
+              existingPage.nextCursorSeq != null &&
+              earliestLoadedSeq != null &&
+              history.nextCursorSeq != null &&
+              existingPage.nextCursorSeq <= history.nextCursorSeq;
+            return {
+              ...prev,
+              [roomId]: keepOlderCursor
+                ? existingPage
+                : {
+                    hasMore: history.hasMore,
+                    nextCursorSeq: history.nextCursorSeq,
+                  },
+            };
+          });
+          schedulePersistThread(roomId);
           setMessagesErrorByRoomId((prev) => ({ ...prev, [roomId]: null }));
           setChatRooms((prev) =>
             prev.map((summary) =>
@@ -569,7 +756,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
             [roomId]: details.message,
           }));
         } finally {
-          if (!options.silent && isMountedRef.current) {
+          if (!silentMode && isMountedRef.current) {
             setIsLoadingMessagesByRoomId((prev) => ({
               ...prev,
               [roomId]: false,
@@ -583,7 +770,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
       inFlightLoadMessagesRef.current.set(roomId, task);
       return task;
     },
-    [isAuthenticated, markRoomRead]
+    [isAuthenticated, markRoomRead, schedulePersistThread]
   );
 
   const loadOlderMessages = useCallback(
@@ -623,6 +810,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
               nextCursorSeq: older.nextCursorSeq,
             },
           }));
+          schedulePersistThread(roomId);
           setMessagesErrorByRoomId((prev) => ({ ...prev, [roomId]: null }));
           return older.messages.length > 0;
         } catch (err) {
@@ -659,6 +847,17 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
       const roomId = event.roomId;
       const currentUserId = userRef.current?.id;
 
+      const roomListeners = roomEventListenersRef.current.get(roomId);
+      if (roomListeners && roomListeners.size > 0) {
+        roomListeners.forEach((listener) => {
+          try {
+            listener(event);
+          } catch {
+            // Listener error should not break shared room event handling
+          }
+        });
+      }
+
       if (event.eventType === 'MESSAGE_CREATED' && event.message) {
         const incoming = event.message;
         if (incoming.clientMessageId) {
@@ -672,16 +871,27 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
           }
         }
 
-        setMessagesByRoomId((prev) => ({
-          ...prev,
-          [roomId]: mergeChatMessages(prev[roomId] ?? [], [incoming]),
-        }));
+        if (!hiddenMessageIdsRef.current.has(incoming.id)) {
+          setMessagesByRoomId((prev) => ({
+            ...prev,
+            [roomId]: mergeChatMessages(prev[roomId] ?? [], [incoming]),
+          }));
+          schedulePersistThread(roomId);
+        }
 
         const isViewingRoom = activeChatRoomIdRef.current === roomId;
         const isOwnMessage = incoming.senderId === currentUserId;
 
-        if (isViewingRoom && !isOwnMessage && incoming.messageSeq > 0) {
-          markRoomRead(roomId, incoming.messageSeq).catch(() => undefined);
+        if (!isOwnMessage && incoming.messageSeq > 0) {
+          if (isViewingRoom) {
+            markRoomRead(roomId, incoming.messageSeq).catch(() => undefined);
+          } else {
+            // App/background received message over WebSocket: mark DELIVERED only, never SEEN
+            locationWebSocketClient.publishChatDelivered?.(
+              roomId,
+              incoming.messageSeq
+            );
+          }
         }
 
         const matchedExistingSummary = chatRoomsRef.current.some(
@@ -691,7 +901,9 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
           const next = prev.map((summary) => {
             if (summary.roomId !== roomId) return summary;
             const prevSeq = summary.lastMessage?.messageSeq ?? 0;
-            const isNewer = incoming.messageSeq >= prevSeq;
+            const isNewer =
+              incoming.messageSeq >= prevSeq &&
+              !hiddenMessageIdsRef.current.has(incoming.id);
             return {
               ...summary,
               lastMessage: isNewer ? incoming : summary.lastMessage,
@@ -717,6 +929,60 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
 
+      if (event.eventType === 'DELIVERY_RECEIPT' && event.deliveryAck) {
+        const ack = event.deliveryAck;
+        const deliveredIdSet = new Set(ack.deliveredMessageIds ?? []);
+        setMessagesByRoomId((prev) => {
+          const current = prev[roomId];
+          if (!current || current.length === 0) return prev;
+          let changed = false;
+          const updated = current.map((msg) => {
+            const seqMatch =
+              ack.deliveredUpToSeq > 0 &&
+              msg.messageSeq > 0 &&
+              msg.messageSeq <= ack.deliveredUpToSeq;
+            const idMatch = deliveredIdSet.has(msg.id);
+            if (
+              msg.senderId === currentUserId &&
+              msg.senderId !== ack.userId &&
+              msg.deliveryStatus === 'SENT' &&
+              (seqMatch || idMatch)
+            ) {
+              changed = true;
+              return { ...msg, deliveryStatus: 'DELIVERED' as const };
+            }
+            return msg;
+          });
+          return changed ? { ...prev, [roomId]: updated } : prev;
+        });
+
+        setChatRooms((prev) =>
+          prev.map((summary) => {
+            if (summary.roomId !== roomId || !summary.lastMessage) {
+              return summary;
+            }
+            const last = summary.lastMessage;
+            const seqMatch =
+              ack.deliveredUpToSeq > 0 &&
+              last.messageSeq > 0 &&
+              last.messageSeq <= ack.deliveredUpToSeq;
+            if (
+              last.senderId === currentUserId &&
+              last.senderId !== ack.userId &&
+              last.deliveryStatus === 'SENT' &&
+              (seqMatch || deliveredIdSet.has(last.id))
+            ) {
+              return {
+                ...summary,
+                lastMessage: { ...last, deliveryStatus: 'DELIVERED' },
+              };
+            }
+            return summary;
+          })
+        );
+        return;
+      }
+
       if (event.eventType === 'READ_RECEIPT' && event.readAck) {
         const ack = event.readAck;
         setMessagesByRoomId((prev) => {
@@ -739,19 +1005,132 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
           return changed ? { ...prev, [roomId]: updated } : prev;
         });
 
-        if (ack.userId === currentUserId) {
-          setChatRooms((prev) =>
-            prev.map((summary) =>
-              summary.roomId === roomId
-                ? {
-                    ...summary,
-                    unreadCount: ack.unreadCount,
-                    lastReadSeq: Math.max(summary.lastReadSeq, ack.lastReadSeq),
-                  }
-                : summary
-            )
-          );
-        }
+        setChatRooms((prev) =>
+          prev.map((summary) => {
+            if (summary.roomId !== roomId) return summary;
+            let updatedLast = summary.lastMessage;
+            if (
+              updatedLast &&
+              updatedLast.senderId === currentUserId &&
+              updatedLast.senderId !== ack.userId &&
+              updatedLast.messageSeq > 0 &&
+              updatedLast.messageSeq <= ack.lastReadSeq &&
+              updatedLast.deliveryStatus !== 'READ'
+            ) {
+              updatedLast = { ...updatedLast, deliveryStatus: 'READ' };
+            }
+            return ack.userId === currentUserId
+              ? {
+                  ...summary,
+                  lastMessage: updatedLast,
+                  unreadCount: ack.unreadCount,
+                  lastReadSeq: Math.max(summary.lastReadSeq, ack.lastReadSeq),
+                }
+              : {
+                  ...summary,
+                  lastMessage: updatedLast,
+                };
+          })
+        );
+        return;
+      }
+
+      if (event.eventType === 'MESSAGE_DELETED' && event.messageDeleted) {
+        const deleted = event.messageDeleted;
+        const placeholderMessage = deleted.updatedMessage;
+        setMessagesByRoomId((prev) => {
+          const current = prev[roomId];
+          if (!current || current.length === 0) return prev;
+          let changed = false;
+          const updated = current.map((msg) => {
+            if (msg.id !== deleted.messageId) return msg;
+            changed = true;
+            return placeholderMessage
+              ? {
+                  ...msg,
+                  ...placeholderMessage,
+                  deletedForEveryone: true,
+                  messageType: 'TEXT' as const,
+                  content: 'This message was deleted',
+                  mediaUrl: null,
+                  latitude: null,
+                  longitude: null,
+                  locationAccuracy: null,
+                  placeLabel: null,
+                }
+              : {
+                  ...msg,
+                  deletedForEveryone: true,
+                  deletedAt: deleted.deletedAt,
+                  messageType: 'TEXT' as const,
+                  content: 'This message was deleted',
+                  mediaUrl: null,
+                  latitude: null,
+                  longitude: null,
+                  locationAccuracy: null,
+                  placeLabel: null,
+                };
+          });
+          return changed ? { ...prev, [roomId]: updated } : prev;
+        });
+
+        setChatRooms((prev) =>
+          prev.map((summary) => {
+            if (
+              summary.roomId !== roomId ||
+              !summary.lastMessage ||
+              summary.lastMessage.id !== deleted.messageId
+            ) {
+              return summary;
+            }
+            const nextLast: RoomChatMessage = placeholderMessage
+              ? {
+                  ...summary.lastMessage,
+                  ...placeholderMessage,
+                  deletedForEveryone: true,
+                  messageType: 'TEXT',
+                  content: 'This message was deleted',
+                  mediaUrl: null,
+                  latitude: null,
+                  longitude: null,
+                  locationAccuracy: null,
+                  placeLabel: null,
+                }
+              : {
+                  ...summary.lastMessage,
+                  deletedForEveryone: true,
+                  deletedAt: deleted.deletedAt,
+                  messageType: 'TEXT',
+                  content: 'This message was deleted',
+                  mediaUrl: null,
+                  latitude: null,
+                  longitude: null,
+                  locationAccuracy: null,
+                  placeLabel: null,
+                };
+            return {
+              ...summary,
+              lastMessage: nextLast,
+            };
+          })
+        );
+        return;
+      }
+
+      if (event.eventType === 'MEMBER_PRESENCE' && event.userId) {
+        const nextOnline = Boolean(event.actorOnline);
+        setChatRooms((prev) =>
+          prev.map((summary) => {
+            if (summary.roomId !== roomId) return summary;
+            const currentCount = Math.max(0, summary.onlineMemberCount);
+            const nextCount = nextOnline
+              ? Math.min(Math.max(summary.memberCount, currentCount + 1), currentCount + 1)
+              : Math.max(1, currentCount - 1);
+            return nextCount === summary.onlineMemberCount
+              ? summary
+              : { ...summary, onlineMemberCount: nextCount };
+          })
+        );
         return;
       }
 
@@ -774,6 +1153,184 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
     [markRoomRead, refreshChatRooms, refreshRooms]
   );
 
+  const subscribeRoomChatEvents = useCallback(
+    (roomId: string, listener: (event: RoomChatEvent) => void) => {
+      if (!roomEventListenersRef.current.has(roomId)) {
+        roomEventListenersRef.current.set(roomId, new Set());
+      }
+      const set = roomEventListenersRef.current.get(roomId)!;
+      set.add(listener);
+      return () => {
+        const currentSet = roomEventListenersRef.current.get(roomId);
+        if (!currentSet) return;
+        currentSet.delete(listener);
+        if (currentSet.size === 0) {
+          roomEventListenersRef.current.delete(roomId);
+        }
+      };
+    },
+    []
+  );
+
+  const getRoomMessageInfo = useCallback(
+    async (roomId: string, messageId: string): Promise<RoomMessageInfo> => {
+      return chatApiService.getMessageInfo(roomId, messageId);
+    },
+    []
+  );
+
+  const deleteRoomMessage = useCallback(
+    async (
+      roomId: string,
+      messageId: string,
+      scope: RoomMessageDeleteScope
+    ): Promise<void> => {
+      const result = await chatApiService.deleteMessage(
+        roomId,
+        messageId,
+        scope
+      );
+      if (!isMountedRef.current) return;
+
+      if (scope === 'EVERYONE') {
+        const updatedPlaceholder = result.updatedMessage;
+        setMessagesByRoomId((prev) => {
+          const list = prev[roomId];
+          if (!list) return prev;
+          return {
+            ...prev,
+            [roomId]: list.map((msg) => {
+              if (msg.id !== messageId) return msg;
+              return updatedPlaceholder
+                ? {
+                    ...msg,
+                    ...updatedPlaceholder,
+                    deletedForEveryone: true,
+                    messageType: 'TEXT' as const,
+                    content: 'This message was deleted',
+                    mediaUrl: null,
+                    latitude: null,
+                    longitude: null,
+                    locationAccuracy: null,
+                    placeLabel: null,
+                  }
+                : {
+                    ...msg,
+                    deletedForEveryone: true,
+                    deletedAt: result.deletedAt,
+                    messageType: 'TEXT' as const,
+                    content: 'This message was deleted',
+                    mediaUrl: null,
+                    latitude: null,
+                    longitude: null,
+                    locationAccuracy: null,
+                    placeLabel: null,
+                  };
+            }),
+          };
+        });
+
+        setChatRooms((prev) =>
+          prev.map((summary) => {
+            if (
+              summary.roomId !== roomId ||
+              summary.lastMessage?.id !== messageId
+            ) {
+              return summary;
+            }
+            return {
+              ...summary,
+              lastMessage: updatedPlaceholder ?? {
+                ...summary.lastMessage,
+                deletedForEveryone: true,
+                deletedAt: result.deletedAt,
+                messageType: 'TEXT',
+                content: 'This message was deleted',
+                mediaUrl: null,
+                latitude: null,
+                longitude: null,
+                locationAccuracy: null,
+                placeLabel: null,
+              },
+            };
+          })
+        );
+        schedulePersistThread(roomId);
+        return;
+      }
+
+      // Delete for me: hide locally immediately & refresh room summaries
+      hiddenMessageIdsRef.current.add(messageId);
+      let nextLastMessage: RoomChatMessage | null = null;
+      setMessagesByRoomId((prev) => {
+        const list = prev[roomId] ?? [];
+        const filtered = list.filter((m) => m.id !== messageId);
+        nextLastMessage =
+          filtered.length > 0 ? filtered[filtered.length - 1] : null;
+        return {
+          ...prev,
+          [roomId]: filtered,
+        };
+      });
+      setChatRooms((prev) =>
+        prev.map((summary) =>
+          summary.roomId === roomId && summary.lastMessage?.id === messageId
+            ? {
+                ...summary,
+                lastMessage: nextLastMessage,
+              }
+            : summary
+        )
+      );
+      schedulePersistThread(roomId);
+      refreshChatRooms().catch(() => undefined);
+    },
+    [refreshChatRooms, schedulePersistThread]
+  );
+
+  const clearRoomChat = useCallback(
+    async (roomId: string): Promise<void> => {
+      await chatApiService.clearRoomChat(roomId);
+      if (!isMountedRef.current) return;
+
+      setMessagesByRoomId((prev) => ({
+        ...prev,
+        [roomId]: [],
+      }));
+      setPaginationByRoomId((prev) => ({
+        ...prev,
+        [roomId]: {
+          hasMore: false,
+          nextCursorSeq: null,
+        },
+      }));
+      setReadingPositionByRoomId((prev) => {
+        if (!prev[roomId]) return prev;
+        const clone = { ...prev };
+        delete clone[roomId];
+        return clone;
+      });
+      if (userRef.current?.id) {
+        chatStateStorage
+          .clearRoomChatCache(userRef.current.id, roomId)
+          .catch(() => undefined);
+      }
+      setChatRooms((prev) =>
+        prev.map((summary) =>
+          summary.roomId === roomId
+            ? {
+                ...summary,
+                lastMessage: null,
+                unreadCount: 0,
+              }
+            : summary
+        )
+      );
+      refreshChatRooms().catch(() => undefined);
+    },
+    [refreshChatRooms]
+  );
+
   const sendMessageWithClientId = useCallback(
     async (
       roomId: string,
@@ -786,6 +1343,8 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
       const fallbackContent =
         msgType === 'IMAGE'
           ? 'Shared a photo'
+          : msgType === 'DESTINATION'
+          ? attachment?.placeLabel || 'Shared a destination'
           : msgType === 'LOCATION_PIN'
           ? attachment?.placeLabel || 'Shared a meetup pin'
           : '';
@@ -809,10 +1368,15 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
         clientMessageId,
         deliveryStatus: 'SENDING',
         mediaUrl: attachment?.mediaUrl ?? null,
+        thumbnailUrl: attachment?.thumbnailUrl ?? null,
+        mediaWidth: attachment?.mediaWidth ?? null,
+        mediaHeight: attachment?.mediaHeight ?? null,
+        mediaSizeBytes: attachment?.mediaSizeBytes ?? null,
         latitude: attachment?.latitude ?? null,
         longitude: attachment?.longitude ?? null,
         locationAccuracy: attachment?.locationAccuracy ?? null,
         placeLabel: attachment?.placeLabel ?? null,
+        replyTo: attachment?.replyTo ?? null,
         createdAt: new Date().toISOString(),
       };
 
@@ -827,6 +1391,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
           ...prev,
           [roomId]: mergeChatMessages(prev[roomId] ?? [], [confirmed]),
         }));
+        schedulePersistThread(roomId);
         setChatRooms((prev) => {
           const next = prev.map((summary) => {
             if (summary.roomId !== roomId) return summary;
@@ -872,6 +1437,16 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
         clientMessageId,
         ...(msgType !== 'TEXT' ? { messageType: msgType } : {}),
         ...(attachment?.mediaUrl ? { mediaUrl: attachment.mediaUrl } : {}),
+        ...(attachment?.thumbnailUrl ? { thumbnailUrl: attachment.thumbnailUrl } : {}),
+        ...(typeof attachment?.mediaWidth === 'number'
+          ? { mediaWidth: attachment.mediaWidth }
+          : {}),
+        ...(typeof attachment?.mediaHeight === 'number'
+          ? { mediaHeight: attachment.mediaHeight }
+          : {}),
+        ...(typeof attachment?.mediaSizeBytes === 'number'
+          ? { mediaSizeBytes: attachment.mediaSizeBytes }
+          : {}),
         ...(typeof attachment?.latitude === 'number'
           ? { latitude: attachment.latitude }
           : {}),
@@ -882,6 +1457,9 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
           ? { locationAccuracy: attachment.locationAccuracy }
           : {}),
         ...(attachment?.placeLabel ? { placeLabel: attachment.placeLabel } : {}),
+        ...(attachment?.replyToMessageId
+          ? { replyToMessageId: attachment.replyToMessageId }
+          : {}),
       };
 
       const canPublishWs =
@@ -936,9 +1514,10 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!currentUser) return null;
       if (msgType === 'TEXT' && !trimmed) return null;
 
-      const clientMessageId = `cmsg-${currentUser.id}-${Date.now()}-${Math.random()
+      const compactUid = String(currentUser.id).replace(/[^A-Za-z0-9]/g, '').slice(0, 12);
+      const clientMessageId = `cmsg-${compactUid}-${Date.now().toString(36)}-${Math.random()
         .toString(36)
-        .slice(2, 8)}`;
+        .slice(2, 8)}`.slice(0, 64);
       return sendMessageWithClientId(roomId, trimmed, clientMessageId, attachment);
     },
     [sendMessageWithClientId]
@@ -950,27 +1529,32 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
         (m) => m.clientMessageId === clientMessageId || m.id === clientMessageId
       );
       if (!target) return;
-      const attachment: SendChatAttachmentOptions | undefined =
-        target.messageType !== 'TEXT'
-          ? {
-              messageType:
-                target.messageType === 'IMAGE' || target.messageType === 'LOCATION_PIN'
-                  ? target.messageType
-                  : 'TEXT',
-              mediaUrl: target.mediaUrl ?? undefined,
-              latitude: target.latitude ?? undefined,
-              longitude: target.longitude ?? undefined,
-              locationAccuracy: target.locationAccuracy ?? undefined,
-              placeLabel: target.placeLabel ?? undefined,
-            }
-          : undefined;
+      const hasAttachment =
+        target.messageType !== 'TEXT' || Boolean(target.replyTo?.messageId);
+      const attachment: SendChatAttachmentOptions | undefined = hasAttachment
+        ? {
+            messageType:
+              target.messageType === 'SYSTEM' ? 'TEXT' : target.messageType,
+            mediaUrl: target.mediaUrl ?? undefined,
+            thumbnailUrl: target.thumbnailUrl ?? undefined,
+            mediaWidth: target.mediaWidth ?? undefined,
+            mediaHeight: target.mediaHeight ?? undefined,
+            mediaSizeBytes: target.mediaSizeBytes ?? undefined,
+            latitude: target.latitude ?? undefined,
+            longitude: target.longitude ?? undefined,
+            locationAccuracy: target.locationAccuracy ?? undefined,
+            placeLabel: target.placeLabel ?? undefined,
+            replyToMessageId: target.replyTo?.messageId,
+            replyTo: target.replyTo ?? null,
+          }
+        : undefined;
       await sendMessageWithClientId(roomId, target.content, clientMessageId, attachment);
     },
     [messagesByRoomId, sendMessageWithClientId]
   );
 
   const retryWebSocketConnection = useCallback(async () => {
-    if (!isAuthenticated || !userRef.current) return;
+    if (!isAuthenticatedRef.current || !userRef.current) return;
     if (!isNetworkConnectedRef.current) {
       setConnectionNotice('OFFLINE');
       return;
@@ -980,11 +1564,11 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
     } else {
       await locationWebSocketClient.connect?.().catch(() => undefined);
     }
-  }, [isAuthenticated]);
+  }, []);
 
   const enterChatScreen = useCallback(() => {
     chatSurfaceCountRef.current += 1;
-    if (!isAuthenticated || !userRef.current) return;
+    if (!isAuthenticatedRef.current || !userRef.current) return;
     if (!isNetworkConnectedRef.current) {
       setConnectionNotice('OFFLINE');
       return;
@@ -1004,7 +1588,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
     } else {
       locationWebSocketClient.connect?.().catch(() => undefined);
     }
-  }, [isAuthenticated]);
+  }, []);
 
   const leaveChatScreen = useCallback(() => {
     chatSurfaceCountRef.current = Math.max(0, chatSurfaceCountRef.current - 1);
@@ -1041,16 +1625,22 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
 
   useEffect(() => {
     if (!isAuthenticated || !user) {
+      smartNotificationService?.setActiveChatRoomId?.(null);
       previousCrewRoomIdsKeyRef.current = '';
       setChatRooms([]);
       setMessagesByRoomId({});
       setPaginationByRoomId({});
+      setReadingPositionByRoomId({});
+      readingPositionRef.current = {};
       setIsLoadingMessagesByRoomId({});
       setIsLoadingMoreByRoomId({});
       setMessagesErrorByRoomId({});
       setRoomsError(null);
       setRoomsErrorDetails(null);
+      hiddenMessageIdsRef.current.clear();
       clearConnectedBannerTimer();
+      threadPersistTimersRef.current.forEach((timer) => clearTimeout(timer));
+      threadPersistTimersRef.current.clear();
       setConnectionNotice(null);
       pendingClientAcksRef.current.forEach((entry) => clearTimeout(entry.timer));
       pendingClientAcksRef.current.clear();
@@ -1058,12 +1648,63 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
 
+    let cancelled = false;
+    chatStateStorage
+      .loadUserChatState(user.id)
+      .then((persisted) => {
+        if (cancelled || !isMountedRef.current) return;
+        if (
+          persisted.readingPositions &&
+          Object.keys(persisted.readingPositions).length > 0
+        ) {
+          setReadingPositionByRoomId((prev) => ({
+            ...persisted.readingPositions,
+            ...prev,
+          }));
+        }
+        if (
+          persisted.cachedThreads &&
+          Object.keys(persisted.cachedThreads).length > 0
+        ) {
+          setMessagesByRoomId((prev) => {
+            const next = { ...prev };
+            Object.entries(persisted.cachedThreads).forEach(([rid, snap]) => {
+              if (!snap?.messages?.length) return;
+              const visible = snap.messages.filter(
+                (m) => !hiddenMessageIdsRef.current.has(m.id)
+              );
+              next[rid] = next[rid]?.length
+                ? mergeChatMessages(visible, next[rid])
+                : visible;
+            });
+            return next;
+          });
+          setPaginationByRoomId((prev) => {
+            const next = { ...prev };
+            Object.entries(persisted.cachedThreads).forEach(([rid, snap]) => {
+              if (!next[rid] && snap) {
+                next[rid] = {
+                  hasMore: Boolean(snap.hasMore),
+                  nextCursorSeq: snap.nextCursorSeq ?? null,
+                };
+              }
+            });
+            return next;
+          });
+        }
+      })
+      .catch(() => undefined);
+
     refreshChatRooms().catch(() => undefined);
     if (locationWebSocketClient.ensureConnected) {
       locationWebSocketClient.ensureConnected().catch(() => undefined);
     } else {
       locationWebSocketClient.connect?.().catch(() => undefined);
     }
+
+    return () => {
+      cancelled = true;
+    };
   }, [
     clearConnectedBannerTimer,
     isAuthenticated,
@@ -1073,6 +1714,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
 
   useEffect(() => {
     if (!isAuthenticated || !user) {
+      smartNotificationService?.setActiveChatRoomId?.(null);
       previousCrewRoomIdsKeyRef.current = '';
       return;
     }
@@ -1247,6 +1889,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
       chatRooms,
       messagesByRoomId,
       paginationByRoomId,
+      readingPositionByRoomId,
       isLoadingRooms,
       roomsError,
       roomsErrorDetails,
@@ -1267,15 +1910,23 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
       retryFailedMessage,
       retryWebSocketConnection,
       markRoomRead,
+      deleteRoomMessage,
+      clearRoomChat,
+      getRoomMessageInfo,
+      subscribeRoomChatEvents,
       setActiveChatRoomId,
+      saveRoomReadingPosition,
       enterChatScreen,
       leaveChatScreen,
     }),
     [
       activeChatRoomId,
       chatRooms,
+      clearRoomChat,
       connectionNotice,
+      deleteRoomMessage,
       enterChatScreen,
+      getRoomMessageInfo,
       isLoadingMessagesByRoomId,
       isLoadingMoreByRoomId,
       isLoadingRooms,
@@ -1287,13 +1938,16 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
       messagesByRoomId,
       messagesErrorByRoomId,
       paginationByRoomId,
+      readingPositionByRoomId,
       refreshChatRooms,
       retryFailedMessage,
       retryWebSocketConnection,
       roomsError,
       roomsErrorDetails,
+      saveRoomReadingPosition,
       sendRoomMessage,
       setActiveChatRoomId,
+      subscribeRoomChatEvents,
       totalUnreadCount,
       wsMaxRetries,
       wsRetryAttempt,

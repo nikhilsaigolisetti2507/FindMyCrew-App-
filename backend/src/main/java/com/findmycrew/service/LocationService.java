@@ -8,6 +8,7 @@ import com.findmycrew.dto.LocationShareStartRequest;
 import com.findmycrew.dto.LocationUpdateRequest;
 import com.findmycrew.dto.MemberLocationDto;
 import com.findmycrew.dto.OfflineLocationPointRequest;
+import com.findmycrew.dto.RoomDestinationDto;
 import com.findmycrew.dto.RoomDto;
 import com.findmycrew.dto.RoomLocationSnapshotDto;
 import com.findmycrew.dto.SharingStatusDto;
@@ -23,6 +24,7 @@ import com.findmycrew.model.RoomMember;
 import com.findmycrew.model.SyncedLocationFix;
 import com.findmycrew.model.User;
 import com.findmycrew.model.UserLatestLocation;
+import com.findmycrew.repository.RoomDestinationRepository;
 import com.findmycrew.repository.RoomMemberRepository;
 import com.findmycrew.repository.RoomRepository;
 import com.findmycrew.repository.SyncedLocationFixRepository;
@@ -45,6 +47,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -64,6 +67,12 @@ public class LocationService {
     private final RoomLocationEventPublisher eventPublisher;
     private final NotificationService notificationService;
     private final RoomActivityService roomActivityService;
+    private RoomDestinationRepository roomDestinationRepository;
+
+    @Autowired(required = false)
+    public void setRoomDestinationRepository(RoomDestinationRepository roomDestinationRepository) {
+        this.roomDestinationRepository = roomDestinationRepository;
+    }
 
     public LocationService(
         UserLatestLocationRepository latestLocationRepository,
@@ -215,6 +224,7 @@ public class LocationService {
                 );
             }
         }
+        sessionRegistry.clearBackgroundHeartbeat(userId);
         syncedLocationFixRepository.deleteAllByUserId(userId);
 
         log.info("Location sharing disabled and coordinates cleared for userId={}", userId);
@@ -548,6 +558,10 @@ public class LocationService {
             .filter(dto -> dto.status() == MemberLocationStatus.LIVE)
             .count();
 
+        RoomDestinationDto activeDestination = roomDestinationRepository != null
+            ? roomDestinationRepository.findByRoomId(roomId).map(RoomDestinationDto::from).orElse(null)
+            : null;
+
         return new RoomLocationSnapshotDto(
             room.getId().toString(),
             room.getRoomName(),
@@ -555,7 +569,8 @@ public class LocationService {
             sharingCount,
             liveCount,
             now,
-            memberLocations
+            memberLocations,
+            activeDestination
         );
     }
 
@@ -577,18 +592,33 @@ public class LocationService {
         broadcastUserStateToRooms(activeMemberships, latest, eventType, now);
     }
 
+    public void recordBackgroundServiceHeartbeat(UUID userId) {
+        sessionRegistry.recordBackgroundHeartbeat(userId);
+    }
+
     @Transactional(readOnly = true)
     public void handleUserWebSocketDisconnected(UUID userId) {
         Optional<UserLatestLocation> latestOpt = latestLocationRepository.findByUserIdWithUser(userId);
         if (latestOpt.isEmpty() || !latestOpt.get().isSharingEnabled()) {
             return;
         }
+        UserLatestLocation latest = latestOpt.get();
+        Instant now = Instant.now();
+        // If native background ForegroundService recently uploaded a fresh coordinate within
+        // the stale threshold, do NOT flash premature OFFLINE simply because the UI WS socket closed
+        // (for instance when swiped from Recent Apps or during temporary Wi-Fi -> LTE handoff).
+        if (sessionRegistry.hasRecentBackgroundHeartbeat(
+            userId,
+            now,
+            locationProperties.getStaleThresholdSeconds()
+        )) {
+            return;
+        }
         List<RoomMember> activeMemberships = getActiveMemberships(userId);
         if (activeMemberships.isEmpty()) {
             return;
         }
-        Instant now = Instant.now();
-        broadcastUserStateToRooms(activeMemberships, latestOpt.get(), "MEMBER_OFFLINE", now);
+        broadcastUserStateToRooms(activeMemberships, latest, "MEMBER_OFFLINE", now);
     }
 
     @Transactional
@@ -700,6 +730,37 @@ public class LocationService {
             ? "LOCATION_UPDATED"
             : "SHARING_STOPPED";
         eventPublisher.publishRoomEvent(roomId, eventType, userId, dto);
+    }
+
+    @Transactional(readOnly = true)
+    public void broadcastProfileUpdated(UUID userId) {
+        if (userId == null) {
+            return;
+        }
+        Optional<UserLatestLocation> latestOpt = latestLocationRepository.findByUserIdWithUser(userId);
+        List<RoomMember> activeMemberships = getActiveMemberships(userId);
+        if (activeMemberships.isEmpty()) {
+            return;
+        }
+        Instant now = Instant.now();
+        UserLatestLocation latest = latestOpt.orElse(null);
+        for (RoomMember membership : activeMemberships) {
+            Room room = membership.getRoom();
+            if (room == null || !room.isActive()) {
+                continue;
+            }
+            boolean shareActive = latest != null && latest.isSharingEnabled() && membership.isLocationShared();
+            MemberLocationDto dto = toMemberLocationDto(
+                membership.getUser(),
+                membership.getMarkerColor(),
+                shareActive ? latest : null,
+                now
+            );
+            String eventType = (shareActive && latest.getLatitude() != null)
+                ? "LOCATION_UPDATED"
+                : "MEMBER_JOINED_ROOM";
+            eventPublisher.publishRoomEvent(room.getId(), eventType, userId, dto);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -1125,17 +1186,20 @@ public class LocationService {
         if (latest == null || !latest.isSharingEnabled()) {
             return MemberLocationStatus.SHARING_DISABLED;
         }
+        boolean activeBackgroundService = sessionRegistry.hasRecentBackgroundHeartbeat(
+            userId,
+            now,
+            locationProperties.getStaleThresholdSeconds()
+        );
+        boolean wsDisconnected = sessionRegistry.wasDisconnectedAfterSession(userId);
+
         if (latest.getLatitude() == null
             || latest.getLongitude() == null
             || latest.getDeviceTimestamp() == null) {
-            if (sessionRegistry.wasDisconnectedAfterSession(userId)) {
+            if (wsDisconnected && !activeBackgroundService) {
                 return MemberLocationStatus.OFFLINE;
             }
             return MemberLocationStatus.LOCATION_UNAVAILABLE;
-        }
-
-        if (sessionRegistry.wasDisconnectedAfterSession(userId)) {
-            return MemberLocationStatus.OFFLINE;
         }
 
         long serverAgeSec = latest.getServerReceivedAt() != null
@@ -1144,6 +1208,9 @@ public class LocationService {
         long deviceAgeSec = Math.max(0L, Duration.between(latest.getDeviceTimestamp(), now).getSeconds());
 
         if (serverAgeSec >= locationProperties.getOfflineThresholdSeconds()) {
+            return MemberLocationStatus.OFFLINE;
+        }
+        if (wsDisconnected && !activeBackgroundService) {
             return MemberLocationStatus.OFFLINE;
         }
         if (latest.isBuffered()) {

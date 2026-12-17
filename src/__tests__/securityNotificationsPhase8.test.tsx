@@ -523,7 +523,7 @@ describe('Phase 8: Security, Token Rotation, Smart Notifications & Room Privacy'
       setOptions: jest.fn(),
     } as never;
 
-    const { getByLabelText, getByText } = await renderWithProviders(
+    const { getByLabelText, getByText, queryByText } = await renderWithProviders(
       <RoomDetailsScreen route={route} navigation={navigation} />
     );
 
@@ -545,16 +545,8 @@ describe('Phase 8: Security, Token Rotation, Smart Notifications & Room Privacy'
       false
     );
 
-    await act(async () => {
-      fireEvent.press(getByText('Regenerate Invite Code'));
-    });
-    await waitFor(() =>
-      expect(getByText('Regenerate Invite Code?')).toBeTruthy()
-    );
-    await act(async () => {
-      fireEvent.press(getByText('Regenerate Code'));
-    });
-    expect(roomApiService.regenerateInviteCode).toHaveBeenCalledWith('room-p8-1');
+    expect(queryByText('Regenerate Invite Code')).toBeNull();
+    expect(getByText('Share Invitation Link')).toBeTruthy();
 
     const prefTree = await renderWithProviders(<NotificationPreferenceRows />);
     await waitFor(() => expect(getPrefsSpy).toHaveBeenCalled());

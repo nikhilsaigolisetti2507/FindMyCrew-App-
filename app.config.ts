@@ -68,6 +68,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         hasIosApiKey: Boolean(iosMapsApiKey),
         hasWebApiKey: Boolean(webMapsApiKey),
       },
+      androidDownload: {
+        apkUrl: process.env.EXPO_PUBLIC_ANDROID_APK_URL?.trim() || '',
+      },
     },
     plugins: [
       ...existingPlugins,

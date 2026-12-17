@@ -77,6 +77,7 @@ public class TokenSessionService {
         RefreshToken entity = new RefreshToken();
         entity.setUser(user);
         entity.setTokenHash(sha256(rawToken));
+        entity.setSessionId(user.getActiveSessionId());
         entity.setExpiresAt(now.plusMillis(jwtProperties.getRefreshExpirationMs()));
         entity.setRevoked(false);
         refreshTokenRepository.save(entity);
@@ -98,10 +99,31 @@ public class TokenSessionService {
                 "Session refresh token is invalid. Please sign in again."
             ));
 
+        User user = userRepository.findByIdForUpdate(stored.getUser().getId())
+            .orElse(stored.getUser());
+
+        if (stored.getSessionId() != null) {
+            String activeSessionId = user.getActiveSessionId();
+            if (activeSessionId == null) {
+                throw new ForbiddenException(
+                    "TOKEN_REVOKED",
+                    "Your session has been signed out or revoked. Please sign in again."
+                );
+            }
+            if (!stored.getSessionId().equals(activeSessionId)) {
+                throw new ForbiddenException(
+                    "SESSION_REPLACED",
+                    "Your account was logged in on another device. You have been logged out."
+                );
+            }
+        }
+
         if (stored.isRevoked()) {
             // Replay/reuse of an already-rotated token invalidates all active sessions for safety
-            refreshTokenRepository.revokeAllActiveForUser(stored.getUser().getId(), now);
-            log.warn("Detected refresh token reuse; revoked all sessions for userId={}", stored.getUser().getId());
+            refreshTokenRepository.revokeAllActiveForUser(user.getId(), now);
+            user.setActiveSessionId(null);
+            userRepository.save(user);
+            log.warn("Detected refresh token reuse; revoked all sessions for userId={}", user.getId());
             throw new ForbiddenException(
                 "REFRESH_TOKEN_REUSED",
                 "Session token was already used or signed out. Please sign in again."
@@ -118,7 +140,6 @@ public class TokenSessionService {
             );
         }
 
-        User user = stored.getUser();
         RefreshIssueResult nextRefresh = issueRefreshToken(user);
         stored.setRevoked(true);
         stored.setRevokedAt(now);

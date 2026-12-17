@@ -35,6 +35,7 @@ export interface BackendRoomInvitationDto {
   invitedByName: string;
   invitedUserId: string | null;
   invitationCode: string;
+  qrPayload?: string;
   status: 'ACTIVE' | 'EXPIRED' | 'REVOKED' | 'FULL';
   expiresAt: string;
   createdAt: string;
@@ -74,6 +75,7 @@ export function mapRoomInvitationDto(
 ): RoomInvitation {
   return {
     ...dto,
+    qrPayload: dto.qrPayload || `findmycrew://join/${dto.invitationCode}`,
     invitationLink: `${APP_INFO.inviteBaseUrl}/${dto.invitationCode}`,
   };
 }

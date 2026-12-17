@@ -1,14 +1,20 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import {
   AppTextInput,
+  BrandLogo,
   IconButton,
   MockBanner,
   PrimaryButton,
   ScreenContainer,
-  SecondaryButton,
 } from '../../components';
 import { AppTheme, radius, spacing } from '../../theme';
 import { useTheme } from '../../context/ThemeContext';
@@ -24,7 +30,6 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
   const styles = useMemo(() => createStyles(theme), [theme]);
   const {
     login,
-    demoLogin,
     isLoading,
     sessionNotice,
     clearSessionNotice,
@@ -34,40 +39,46 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
-  const [demoEnabled, setDemoEnabled] = useState(true);
   const [authError, setAuthError] = useState<string | undefined>();
   const [authErrorTitle, setAuthErrorTitle] = useState<string>('Authentication Error');
+  const [isCheckingHealth, setIsCheckingHealth] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
 
+  const runHealthCheck = useCallback(
+    async (clearOnSuccess = false) => {
+      if (!restAuthApiService.checkHealth) {
+        return;
+      }
+      setIsCheckingHealth(true);
+      try {
+        const health = await restAuthApiService.checkHealth();
+        if (!health.reachable) {
+          setAuthErrorTitle(
+            health.errorType === 'TIMEOUT'
+              ? 'Network Timeout'
+              : health.errorType === 'TUNNEL_UNAVAILABLE'
+              ? 'Development Tunnel Unavailable'
+              : health.errorType === 'DATABASE_UNAVAILABLE'
+              ? 'Database Unavailable'
+              : health.errorType === 'CORS_ERROR'
+              ? 'CORS / Connection Blocked'
+              : 'Backend Server Unreachable'
+          );
+          setAuthError(health.message);
+        } else if (clearOnSuccess) {
+          setAuthError(undefined);
+          showToast('Server Connected', 'Backend API is reachable.', 'success');
+        }
+      } finally {
+        setIsCheckingHealth(false);
+      }
+    },
+    [showToast]
+  );
+
   useEffect(() => {
-    let active = true;
-    if (!restAuthApiService.checkHealth) {
-      return;
-    }
-    restAuthApiService.checkHealth().then((health) => {
-      if (!active) return;
-      if (typeof health.demoEnabled === 'boolean') {
-        setDemoEnabled(health.demoEnabled);
-      }
-      if (!health.reachable) {
-        setAuthErrorTitle(
-          health.errorType === 'TIMEOUT'
-            ? 'Network Timeout'
-            : health.errorType === 'TUNNEL_UNAVAILABLE'
-            ? 'Development Tunnel Unavailable'
-            : health.errorType === 'DATABASE_UNAVAILABLE'
-            ? 'Database Unavailable'
-            : health.errorType === 'CORS_ERROR'
-            ? 'CORS / Connection Blocked'
-            : 'Backend Server Unreachable'
-        );
-        setAuthError(health.message);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
+    void runHealthCheck(false);
+  }, [runHealthCheck]);
 
   const handleLogin = async () => {
     const emailRes = validateEmail(email);
@@ -98,32 +109,6 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
     }
   };
 
-  const handleDemoLogin = async () => {
-    if (!demoEnabled) {
-      const msg = 'Demo login is disabled in production environments.';
-      setAuthErrorTitle('Demo Account Unavailable');
-      setAuthError(msg);
-      showToast('Demo Account Unavailable', msg, 'info');
-      return;
-    }
-
-    setErrors({});
-    setAuthError(undefined);
-    clearSessionNotice();
-    try {
-      const loggedIn = await demoLogin(rememberMe);
-      showToast('Welcome back!', `Signed in as ${loggedIn.fullName}.`, 'success');
-      navigation.replace('MainTabs');
-    } catch (err) {
-      const title = getApiErrorBannerTitle(err, 'Demo Sign In Failed');
-      const message =
-        err instanceof Error ? err.message : 'Unable to sign in with demo account.';
-      setAuthErrorTitle(title);
-      setAuthError(message);
-      showToast(title, message, 'error');
-    }
-  };
-
   return (
     <ScreenContainer scrollable contentContainerStyle={styles.scrollContent}>
       <View>
@@ -140,7 +125,12 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
             accessibilityLabel="Back to welcome"
             size={40}
           />
-          <Text style={styles.topBrand}>FindMyCrew</Text>
+          <BrandLogo
+            size="sm"
+            layout="inline"
+            showText
+            testID="login-brand-logo"
+          />
         </View>
 
         <View style={styles.headingBlock}>
@@ -151,18 +141,52 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
         </View>
 
         {authError || sessionNotice ? (
-          <MockBanner
-            title={authError ? authErrorTitle : 'Session Expired'}
-            tone="warning"
-            message={authError ?? sessionNotice ?? ''}
-            style={styles.banner}
-          />
+          <View style={styles.banner}>
+            <MockBanner
+              title={
+                authError
+                  ? authErrorTitle
+                  : sessionNotice?.toLowerCase().includes('another device')
+                  ? 'Signed Out'
+                  : 'Session Expired'
+              }
+              tone="warning"
+              message={authError ?? sessionNotice ?? ''}
+            />
+            {authError &&
+            (authErrorTitle === 'Backend Server Unreachable' ||
+              authErrorTitle === 'Network Timeout' ||
+              authErrorTitle === 'Development Tunnel Unavailable' ||
+              authErrorTitle === 'Database Unavailable') ? (
+              <TouchableOpacity
+                onPress={() => {
+                  void runHealthCheck(true);
+                }}
+                disabled={isCheckingHealth}
+                testID="login-retry-health-btn"
+                style={styles.retryServerBtn}
+              >
+                {isCheckingHealth ? (
+                  <ActivityIndicator size="small" color={theme.colors.accentPrimary} />
+                ) : (
+                  <Ionicons
+                    name="refresh-outline"
+                    size={14}
+                    color={theme.colors.accentPrimary}
+                  />
+                )}
+                <Text style={styles.retryServerText}>
+                  {isCheckingHealth ? 'Checking server...' : 'Retry Server Connection'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
         ) : null}
 
         <View style={styles.formSection}>
           <AppTextInput
             label="Email address"
-            placeholder="alex@findmycrew.app"
+            placeholder="Enter your email address"
             leftIcon="mail-outline"
             keyboardType="email-address"
             autoCapitalize="none"
@@ -222,17 +246,6 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
             onPress={handleLogin}
             testID="login-submit-btn"
           />
-
-          {demoEnabled ? (
-            <SecondaryButton
-              title="Use Demo Account"
-              variant="outline"
-              icon="flash-outline"
-              onPress={handleDemoLogin}
-              testID="demo-login-btn"
-              style={styles.demoBtn}
-            />
-          ) : null}
         </View>
       </View>
 
@@ -245,6 +258,16 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
           <Text style={styles.footerLink}> Create account</Text>
         </TouchableOpacity>
       </View>
+
+      <TouchableOpacity
+        style={styles.aboutLinkWrap}
+        onPress={() => navigation.navigate('About')}
+        accessibilityRole="button"
+        accessibilityLabel="About FindMyCrew and Android App"
+        testID="login-about-link"
+      >
+        <Text style={styles.aboutLinkText}>About FindMyCrew & Download Android App</Text>
+      </TouchableOpacity>
     </ScreenContainer>
   );
 };
@@ -263,10 +286,6 @@ const createStyles = (theme: AppTheme) =>
       justifyContent: 'space-between',
       paddingBottom: spacing.lg,
     },
-    topBrand: {
-      ...theme.typography.labelMd,
-      color: theme.colors.accentPrimary,
-    },
     headingBlock: {
       gap: spacing.xs + 2,
       marginBottom: spacing.lg,
@@ -282,6 +301,24 @@ const createStyles = (theme: AppTheme) =>
     },
     banner: {
       marginBottom: spacing.md,
+      gap: spacing.xs + 2,
+    },
+    retryServerBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.xs + 2,
+      alignSelf: 'flex-start',
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: radius.sm,
+      backgroundColor: theme.colors.backgroundCard,
+      borderWidth: 1,
+      borderColor: theme.colors.borderStrong,
+    },
+    retryServerText: {
+      ...theme.typography.labelMd,
+      color: theme.colors.accentPrimary,
     },
     formSection: {
       gap: spacing.xs,
@@ -319,9 +356,6 @@ const createStyles = (theme: AppTheme) =>
       ...theme.typography.labelMd,
       color: theme.colors.accentPrimary,
     },
-    demoBtn: {
-      marginTop: spacing.xs,
-    },
     footerRow: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -337,5 +371,14 @@ const createStyles = (theme: AppTheme) =>
     footerLink: {
       ...theme.typography.labelLg,
       color: theme.colors.accentPrimary,
+    },
+    aboutLinkWrap: {
+      alignItems: 'center',
+      paddingTop: spacing.sm,
+    },
+    aboutLinkText: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+      textDecorationLine: 'underline',
     },
   });

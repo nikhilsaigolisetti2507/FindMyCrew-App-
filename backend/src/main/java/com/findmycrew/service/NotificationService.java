@@ -11,12 +11,15 @@ import com.findmycrew.model.NotificationPreference;
 import com.findmycrew.model.PushDeviceToken;
 import com.findmycrew.model.Room;
 import com.findmycrew.model.RoomMember;
+import com.findmycrew.model.RoomMessage;
+import com.findmycrew.model.RoomMessageType;
 import com.findmycrew.model.User;
 import com.findmycrew.model.UserNotification;
 import com.findmycrew.repository.NotificationPreferenceRepository;
 import com.findmycrew.repository.PushDeviceTokenRepository;
 import com.findmycrew.repository.UserNotificationRepository;
 import com.findmycrew.repository.UserRepository;
+import com.findmycrew.websocket.UserSessionEventPublisher;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
@@ -27,10 +30,14 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Privacy-first smart notification engine.
@@ -49,6 +56,12 @@ public class NotificationService {
     private final PushDeviceTokenRepository pushTokenRepository;
     private final UserRepository userRepository;
     private final PushNotificationDispatcher pushDispatcher;
+    private UserSessionEventPublisher userEventPublisher;
+
+    @Autowired(required = false)
+    public void setUserEventPublisher(@Lazy UserSessionEventPublisher userEventPublisher) {
+        this.userEventPublisher = userEventPublisher;
+    }
 
     public NotificationService(
         UserNotificationRepository notificationRepository,
@@ -172,6 +185,73 @@ public class NotificationService {
     public void deletePushToken(UUID userId, String pushToken) {
         String clean = pushToken != null && !pushToken.isBlank() ? pushToken.trim() : null;
         pushTokenRepository.deleteForUserOrToken(userId, clean);
+    }
+
+    @Transactional
+    public void notifyRoomChatMessage(
+        Room room,
+        User sender,
+        RoomMessage message,
+        List<RoomMember> activeMembers
+    ) {
+        if (room == null || sender == null || message == null || activeMembers == null) {
+            return;
+        }
+        if (message.isDeletedForEveryone() || message.getMessageType() == RoomMessageType.SYSTEM) {
+            return;
+        }
+        List<User> recipients = activeMembers.stream()
+            .map(RoomMember::getUser)
+            .filter(u -> u != null && !u.getId().equals(sender.getId()))
+            .toList();
+        if (recipients.isEmpty()) {
+            return;
+        }
+
+        NotificationEventType eventType;
+        String title;
+        String body;
+        String senderName = sender.getFullName() != null && !sender.getFullName().isBlank()
+            ? sender.getFullName().trim()
+            : "Crew member";
+
+        if (message.getMessageType() == RoomMessageType.IMAGE) {
+            eventType = NotificationEventType.CHAT_IMAGE;
+            title = truncateText(room.getRoomName() + " • Photo", 140);
+            String caption = message.getContent() != null ? message.getContent().trim() : "";
+            boolean hasCustomCaption = !caption.isEmpty() && !"Shared a photo".equalsIgnoreCase(caption);
+            body = hasCustomCaption
+                ? truncateText(senderName + " sent a photo: " + caption, 320)
+                : truncateText(senderName + " sent a photo in " + room.getRoomName() + ".", 320);
+        } else if (message.getMessageType() == RoomMessageType.LOCATION_PIN
+            || message.getMessageType() == RoomMessageType.DESTINATION) {
+            eventType = NotificationEventType.CHAT_MESSAGE;
+            title = truncateText(room.getRoomName() + " • Location", 140);
+            String place = message.getPlaceLabel() != null && !message.getPlaceLabel().isBlank()
+                ? message.getPlaceLabel().trim()
+                : null;
+            body = place != null
+                ? truncateText(senderName + " shared location: " + place, 320)
+                : truncateText(senderName + " shared a location in " + room.getRoomName() + ".", 320);
+        } else {
+            eventType = NotificationEventType.CHAT_MESSAGE;
+            title = truncateText(room.getRoomName(), 140);
+            body = truncateText(senderName + ": " + (message.getContent() != null ? message.getContent().trim() : ""), 320);
+        }
+
+        createNotificationForUsers(
+            recipients,
+            sender,
+            room,
+            eventType,
+            title,
+            body,
+            "chat:" + message.getId(),
+            0L,
+            null,
+            sender.getId(),
+            null
+        );
     }
 
     @Transactional
@@ -517,6 +597,13 @@ public class NotificationService {
             notification.setActionStatus(actionStatus);
             notification.setRead(false);
             UserNotification saved = notificationRepository.save(notification);
+            NotificationItemDto dto = NotificationItemDto.from(saved);
+            UUID recipientId = recipient.getId();
+            publishAfterCommit(() -> {
+                if (userEventPublisher != null) {
+                    userEventPublisher.publishUserNotification(recipientId, dto);
+                }
+            });
 
             if (pushDispatcher.isPushEnabled()) {
                 List<PushDeviceToken> tokens = pushTokenRepository.findAllByUserId(recipient.getId());
@@ -527,6 +614,29 @@ public class NotificationService {
             eventType, room != null ? room.getId() : null, recipientIds.size());
     }
 
+    private void publishAfterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        action.run();
+                    }
+                }
+            );
+        } else {
+            action.run();
+        }
+    }
+
+    private String truncateText(String value, int maxLen) {
+        if (value == null) {
+            return "";
+        }
+        String trimmed = value.trim();
+        return trimmed.length() > maxLen ? trimmed.substring(0, maxLen - 1) + "…" : trimmed;
+    }
+
     private boolean isCategoryEnabled(NotificationPreference pref, NotificationEventType type) {
         if (pref == null) {
             return true;
@@ -535,6 +645,7 @@ public class NotificationService {
             return false;
         }
         return switch (type) {
+            case CHAT_MESSAGE, CHAT_IMAGE -> pref.isNotificationsEnabled();
             case ROOM_INVITATION, MEMBER_JOINED, MEMBER_LEFT, MEMBER_REMOVED,
                  JOIN_REQUEST, JOIN_APPROVED, JOIN_DECLINED -> pref.isRoomMembershipAlerts();
             case SHARING_STARTED, SHARING_STOPPED, LOW_SIGNAL_ALERT -> pref.isLocationSharingAlerts();

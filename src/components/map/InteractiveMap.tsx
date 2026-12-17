@@ -19,6 +19,7 @@ import {
   spacing,
 } from '../../theme';
 import { useTheme } from '../../context/ThemeContext';
+import { resolveMediaUrl } from '../../services/api/httpClient';
 import { Location } from '../../types';
 import {
   InteractiveMapHandle,
@@ -26,7 +27,7 @@ import {
   MapMarkerItem,
 } from './InteractiveMap.types';
 import { InteractiveMapCanvas } from './InteractiveMapCanvas';
-import { clusterMapMarkers } from './markerClustering';
+import { clusterMapMarkers, PositionedMapMarkerItem } from './markerClustering';
 
 type GoogleMapsSdkStatus = 'NO_KEY' | 'LOADING' | 'READY' | 'ERROR';
 
@@ -57,6 +58,9 @@ interface GoogleMapsNamespace {
       setCenter: (pos: { lat: number; lng: number }) => void;
       setRadius: (r: number) => void;
       setOptions: (opts: Record<string, unknown>) => void;
+    };
+    Polyline?: new (opts: Record<string, unknown>) => {
+      setMap: (map: unknown) => void;
     };
     OverlayView: new () => {
       setMap: (map: unknown) => void;
@@ -110,8 +114,39 @@ function renderClusterMarkerHtml(
   `;
 }
 
+function renderDestinationMarkerHtml(
+  label: string,
+  palette: AppColorPalette
+): string {
+  const safeLabel = escapeHtml(label || 'Destination');
+  return `
+    <div style="display:flex;flex-direction:column;align-items:center;font-family:system-ui,-apple-system,sans-serif;pointer-events:auto;">
+      <div style="padding:5px;border-radius:999px;border:1.5px solid ${palette.accentOrange};background:rgba(199,138,59,0.24);">
+        <div style="width:42px;height:42px;border-radius:999px;background:${palette.accentOrange};border:2.5px solid #fff;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:16px;box-shadow:0 4px 12px rgba(41,43,40,0.26);">
+          ⚑
+        </div>
+      </div>
+      <div style="width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-top:7px solid ${palette.accentOrange};margin-top:-2px;"></div>
+      <div style="margin-top:3px;background:${palette.backgroundCard};border:1.5px solid ${palette.accentOrange};border-radius:999px;padding:2px 9px;font-size:11px;font-weight:700;color:${palette.textPrimary};white-space:nowrap;box-shadow:0 2px 6px rgba(41,43,40,0.12);">
+        ${safeLabel}
+      </div>
+    </div>
+  `;
+}
+
+function renderRouteStartMarkerHtml(palette: AppColorPalette): string {
+  return `
+    <div style="display:flex;flex-direction:column;align-items:center;font-family:system-ui,-apple-system,sans-serif;pointer-events:none;">
+      <div style="width:18px;height:18px;border-radius:999px;background:#2979FF;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.35);"></div>
+      <div style="margin-top:2px;background:${palette.backgroundCard};border:1px solid #2979FF;border-radius:999px;padding:1px 6px;font-size:9px;font-weight:800;color:#2979FF;white-space:nowrap;">
+        Start
+      </div>
+    </div>
+  `;
+}
+
 function renderMemberMarkerHtml(
-  item: MapMarkerItem,
+  item: PositionedMapMarkerItem | MapMarkerItem,
   isSelected: boolean,
   palette: AppColorPalette,
   isDark: boolean
@@ -142,9 +177,9 @@ function renderMemberMarkerHtml(
     : item.member.user.fullName.split(' ')[0];
   const safeLabel = escapeHtml(rawLabel);
   const safeInitials = escapeHtml(item.member.user.avatarInitials);
-  const rawPhoto = item.member.user.profileImageUrl;
+  const rawPhoto = resolveMediaUrl(item.member.user.profileImageUrl);
   const safePhoto =
-    rawPhoto && /^(https?:\/\/|data:image\/)/i.test(rawPhoto)
+    rawPhoto && /^(https?:\/\/|data:image\/|\/api\/media\/)/i.test(rawPhoto)
       ? rawPhoto
       : null;
   const avatarInner = safePhoto
@@ -283,7 +318,11 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
       selectedUserId,
       mapType = 'satellite',
       bottomPadding = 96,
+      activeDestination,
+      destinationRoutes = [],
+      onPressDestination,
       onSelectMember,
+      onUserGestureStart,
       isFallbackForced = false,
       onMapModeNote,
     },
@@ -313,6 +352,8 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
       Map<string, { marker: LeafletNs.Marker; signature: string }>
     >(new Map());
     const leafletCircleRef = useRef<LeafletNs.Circle | null>(null);
+    const leafletPolylinesRef = useRef<LeafletNs.Polyline[]>([]);
+    const googlePolylinesRef = useRef<Array<{ setMap: (m: unknown) => void }>>([]);
     const tileFailureStreakRef = useRef(0);
 
     const autoFitStateRef = useRef<string | null>(null);
@@ -320,10 +361,16 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
     bottomPaddingRef.current = bottomPadding;
     const onSelectMemberRef = useRef(onSelectMember);
     onSelectMemberRef.current = onSelectMember;
+    const onUserGestureStartRef = useRef(onUserGestureStart);
+    onUserGestureStartRef.current = onUserGestureStart;
     const markersRef = useRef(markers);
     markersRef.current = markers;
     const currentUserLocationRef = useRef(currentUserLocation);
     currentUserLocationRef.current = currentUserLocation;
+    const activeDestinationRef = useRef(activeDestination);
+    activeDestinationRef.current = activeDestination;
+    const destinationRoutesRef = useRef(destinationRoutes);
+    destinationRoutesRef.current = destinationRoutes;
 
     const [sdkStatus, setSdkStatus] = useState<GoogleMapsSdkStatus>(
       apiKey ? 'LOADING' : 'NO_KEY'
@@ -439,8 +486,9 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         zoom: initialZoom,
         minZoom: MIN_MAP_ZOOM,
         maxZoom: MAX_MAP_ZOOM,
-        zoomSnap: 1,
-        zoomDelta: 1,
+        zoomSnap: 0.25,
+        zoomDelta: 0.5,
+        wheelPxPerZoomLevel: 90,
         zoomControl: false,
         attributionControl: false,
         worldCopyJump: true,
@@ -493,6 +541,10 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
       tileFailureStreakRef.current = 0;
       setTileNetworkWarning(false);
 
+      map.on('dragstart', () => {
+        onUserGestureStartRef.current?.();
+      });
+
       map.on('zoomend', () => {
         setMapZoomLevel(map.getZoom());
       });
@@ -520,6 +572,8 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         street.off('tileerror', handleTileError);
         leafletMarkersRef.current.forEach(({ marker }) => marker.remove());
         leafletMarkersRef.current.clear();
+        leafletPolylinesRef.current.forEach((line) => line.remove());
+        leafletPolylinesRef.current = [];
         leafletCircleRef.current?.remove();
         leafletCircleRef.current = null;
         leafletLayersRef.current = null;
@@ -557,12 +611,45 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
       }
       const curMarkers = markersRef.current;
       const curLoc = currentUserLocationRef.current;
+      const curDest = activeDestinationRef.current;
+      const curRoutes = destinationRoutesRef.current;
       const targets: Location[] =
         curMarkers.length > 0
           ? curMarkers.map((m) => m.location)
           : curLoc
           ? [curLoc]
           : [];
+      if (curDest) {
+        targets.push({
+          id: 'dest-fit',
+          userId: 'dest-fit',
+          latitude: curDest.latitude,
+          longitude: curDest.longitude,
+          accuracyMeters: null,
+          speedMps: null,
+          placeLabel: curDest.name,
+          isSample: false,
+          updatedAt: curDest.updatedAt,
+        });
+      }
+      curRoutes.forEach((route, rIdx) => {
+        const pts = route.coordinates;
+        if (!pts || pts.length === 0) return;
+        const step = Math.max(1, Math.floor(pts.length / 8));
+        for (let i = 0; i < pts.length; i += step) {
+          targets.push({
+            id: `rt-fit-${rIdx}-${i}`,
+            userId: `rt-fit-${rIdx}`,
+            latitude: pts[i].latitude,
+            longitude: pts[i].longitude,
+            accuracyMeters: null,
+            speedMps: null,
+            placeLabel: 'Route',
+            isSample: false,
+            updatedAt: '',
+          });
+        }
+      });
       if (targets.length === 0) return;
 
       const padBottom = Math.max(92, Math.round(bottomPaddingRef.current + 16));
@@ -614,7 +701,18 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
     const fitAllMembersRef = useRef(fitAllMembersInternal);
     fitAllMembersRef.current = fitAllMembersInternal;
 
-    // Auto-fit ONLY once per opened room transition (never overrides manual zoom/pan on live updates)
+    const routedMemberIds = Array.from(
+      new Set(destinationRoutes.map((route) => route.userId))
+    )
+      .sort()
+      .join(',');
+    const destSig = activeDestination
+      ? `${activeDestination.latitude.toFixed(4)},${activeDestination.longitude.toFixed(4)}:self=${
+          currentUserLocation ? '1' : '0'
+        }:${destinationRoutes.length > 0 ? `routed:${routedMemberIds}` : 'pin'}`
+      : 'none';
+
+    // Auto-fit when opened room changes OR destination / road routes arrive/update
     useEffect(() => {
       if (isFallbackForced) return;
       const isMapReady =
@@ -623,11 +721,15 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
       if (!isMapReady) return;
 
       const roomKey = roomId ?? 'default';
-      if (selectedUserId && autoFitStateRef.current?.startsWith(`${roomKey}:`)) {
+      if (
+        selectedUserId &&
+        destSig === 'none' &&
+        autoFitStateRef.current?.startsWith(`${roomKey}:`)
+      ) {
         return;
       }
-      if (markers.length > 0) {
-        const nextMode = `${roomKey}:${markers.length > 1 ? 'multi' : 'single'}`;
+      if (markers.length > 0 || activeDestination) {
+        const nextMode = `${roomKey}:${destSig}`;
         if (autoFitStateRef.current !== nextMode) {
           autoFitStateRef.current = nextMode;
           fitAllMembersRef.current();
@@ -655,7 +757,9 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         }
       }
     }, [
+      activeDestination,
       currentUserLocation,
+      destSig,
       isFallbackForced,
       leafletReadyTick,
       markers.length,
@@ -707,8 +811,128 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         leafletCircleRef.current = null;
       }
 
+      leafletPolylinesRef.current.forEach((line) => line.remove());
+      leafletPolylinesRef.current = [];
+
+      [...destinationRoutes]
+        .sort((a, b) => Number(Boolean(a.isSelected)) - Number(Boolean(b.isSelected)))
+        .forEach((route) => {
+          if (!route.coordinates || route.coordinates.length < 2) return;
+          const selected = route.isSelected !== false;
+          const isAlt = Boolean(route.isAlternative);
+          const poly = L.polyline(
+            route.coordinates.map((c) => [c.latitude, c.longitude] as [number, number]),
+            {
+              color: route.color,
+              weight: selected ? 6 : isAlt ? 3.5 : 4.5,
+              opacity: selected ? 0.96 : isAlt ? 0.45 : 0.88,
+            }
+          ).addTo(map);
+          if (selected && typeof (poly as unknown as { bringToFront?: () => void }).bringToFront === 'function') {
+            (poly as unknown as { bringToFront: () => void }).bringToFront();
+          }
+          leafletPolylinesRef.current.push(poly);
+        });
+
       const clustered = clusterMapMarkers(markers, mapZoomLevel, selectedUserId);
       const activeIds = new Set<string>();
+
+      clustered.forEach((entry) => {
+        if (
+          entry.kind === 'marker' &&
+          entry.item.isSpiderfied &&
+          entry.item.spiderAnchorLatitude != null &&
+          entry.item.spiderAnchorLongitude != null
+        ) {
+          const spiderLine = L.polyline(
+            [
+              [entry.item.spiderAnchorLatitude, entry.item.spiderAnchorLongitude],
+              [entry.item.renderLatitude, entry.item.renderLongitude],
+            ],
+            {
+              color: mapType === 'satellite' ? '#FFFFFF' : theme.colors.textSecondary,
+              weight: 1.6,
+              opacity: 0.8,
+              dashArray: '4 4',
+            }
+          ).addTo(map);
+          leafletPolylinesRef.current.push(spiderLine);
+        }
+      });
+
+      if (activeDestination) {
+        const primaryRoute =
+          destinationRoutes.find((r) => r.isSelected !== false) ?? destinationRoutes[0];
+        const startPt = primaryRoute?.coordinates?.[0];
+        if (startPt) {
+          const startKey = `route-start:${activeDestination.roomId}`;
+          activeIds.add(startKey);
+          const startHtml = renderRouteStartMarkerHtml(theme.colors);
+          const startSig = `route-start:${theme.isDark}`;
+          const existingStart = leafletMarkersRef.current.get(startKey);
+          if (existingStart) {
+            existingStart.marker.setLatLng([startPt.latitude, startPt.longitude]);
+            existingStart.marker.setZIndexOffset(220);
+          } else {
+            const startMarker = L.marker([startPt.latitude, startPt.longitude], {
+              icon: L.divIcon({
+                className: 'findmycrew-leaflet-pin',
+                html: startHtml,
+                iconSize: [52, 42],
+                iconAnchor: [26, 12],
+              }),
+              interactive: false,
+              zIndexOffset: 220,
+            }).addTo(map);
+            leafletMarkersRef.current.set(startKey, {
+              marker: startMarker,
+              signature: startSig,
+            });
+          }
+        }
+
+        const destKey = `dest:${activeDestination.roomId}`;
+        activeIds.add(destKey);
+        const destHtml = renderDestinationMarkerHtml(activeDestination.name, theme.colors);
+        const destSig = `dest:${activeDestination.name}:${theme.isDark}`;
+        const existingDest = leafletMarkersRef.current.get(destKey);
+        if (existingDest) {
+          existingDest.marker.setLatLng([
+            activeDestination.latitude,
+            activeDestination.longitude,
+          ]);
+          existingDest.marker.setZIndexOffset(350);
+          if (existingDest.signature !== destSig) {
+            existingDest.marker.setIcon(
+              L.divIcon({
+                className: 'findmycrew-leaflet-pin',
+                html: destHtml,
+                iconSize: [130, 84],
+                iconAnchor: [65, 62],
+              })
+            );
+            existingDest.signature = destSig;
+          }
+        } else {
+          const destMarker = L.marker(
+            [activeDestination.latitude, activeDestination.longitude],
+            {
+              icon: L.divIcon({
+                className: 'findmycrew-leaflet-pin',
+                html: destHtml,
+                iconSize: [130, 84],
+                iconAnchor: [65, 62],
+              }),
+              zIndexOffset: 350,
+            }
+          ).addTo(map);
+          destMarker.on('click', () => onPressDestination?.(activeDestination));
+          leafletMarkersRef.current.set(destKey, {
+            marker: destMarker,
+            signature: destSig,
+          });
+        }
+      }
 
       clustered.forEach((entry) => {
         activeIds.add(entry.id);
@@ -777,8 +1001,8 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
 
         if (existing) {
           existing.marker.setLatLng([
-            item.location.latitude,
-            item.location.longitude,
+            item.renderLatitude,
+            item.renderLongitude,
           ]);
           existing.marker.setZIndexOffset(zOffset);
           if (existing.signature !== sig) {
@@ -795,7 +1019,7 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         } else {
           const targetUserId = item.member.userId;
           const marker = L.marker(
-            [item.location.latitude, item.location.longitude],
+            [item.renderLatitude, item.renderLongitude],
             {
               icon: L.divIcon({
                 className: 'findmycrew-leaflet-pin',
@@ -818,11 +1042,14 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         }
       });
     }, [
+      activeDestination,
       currentUserLocation,
+      destinationRoutes,
       leafletReadyTick,
       mapType,
       mapZoomLevel,
       markers,
+      onPressDestination,
       selectedUserId,
       theme.colors,
       theme.isDark,
@@ -876,6 +1103,28 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
 
       overlaysRef.current.forEach((ov) => ov.setMap(null));
       overlaysRef.current = [];
+      googlePolylinesRef.current.forEach((pl) => pl.setMap(null));
+      googlePolylinesRef.current = [];
+
+      if (googleNs.maps.Polyline) {
+        [...destinationRoutes]
+          .sort((a, b) => Number(Boolean(a.isSelected)) - Number(Boolean(b.isSelected)))
+          .forEach((route) => {
+            if (!route.coordinates || route.coordinates.length < 2) return;
+            const selected = route.isSelected !== false;
+            const isAlt = Boolean(route.isAlternative);
+            const line = new googleNs.maps.Polyline!({
+              path: route.coordinates.map((c) => ({ lat: c.latitude, lng: c.longitude })),
+              geodesic: false,
+              strokeColor: route.color,
+              strokeOpacity: selected ? 0.96 : isAlt ? 0.45 : 0.88,
+              strokeWeight: selected ? 6 : isAlt ? 3.5 : 4.5,
+              zIndex: selected ? 20 : isAlt ? 8 : 14,
+              map,
+            });
+            googlePolylinesRef.current.push(line);
+          });
+      }
 
       const doc = (globalThis as unknown as {
         document?: {
@@ -976,11 +1225,29 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         }
 
         const item = entry.item;
+        if (
+          googleNs.maps.Polyline &&
+          item.isSpiderfied &&
+          item.spiderAnchorLatitude != null &&
+          item.spiderAnchorLongitude != null
+        ) {
+          const leg = new googleNs.maps.Polyline!({
+            path: [
+              { lat: item.spiderAnchorLatitude, lng: item.spiderAnchorLongitude },
+              { lat: item.renderLatitude, lng: item.renderLongitude },
+            ],
+            strokeColor: mapType === 'satellite' ? '#FFFFFF' : theme.colors.textSecondary,
+            strokeOpacity: 0.8,
+            strokeWeight: 1.5,
+            map,
+          });
+          googlePolylinesRef.current.push(leg);
+        }
         const isSelected = selectedUserId === item.member.userId;
         const targetId = item.member.userId;
         const overlay = new HtmlMarkerOverlay(
-          item.location.latitude,
-          item.location.longitude,
+          item.renderLatitude,
+          item.renderLongitude,
           renderMemberMarkerHtml(item, isSelected, theme.colors, theme.isDark),
           isSelected ? 40 : item.isCurrentUser ? 30 : 20,
           () => onSelectMemberRef.current(targetId)
@@ -989,15 +1256,47 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
         overlaysRef.current.push(overlay);
       });
 
+      if (activeDestination) {
+        const primaryRoute =
+          destinationRoutes.find((r) => r.isSelected !== false) ?? destinationRoutes[0];
+        const startPt = primaryRoute?.coordinates?.[0];
+        if (startPt) {
+          const startOverlay = new HtmlMarkerOverlay(
+            startPt.latitude,
+            startPt.longitude,
+            renderRouteStartMarkerHtml(theme.colors),
+            24,
+            () => undefined
+          );
+          startOverlay.setMap(map);
+          overlaysRef.current.push(startOverlay);
+        }
+
+        const destOverlay = new HtmlMarkerOverlay(
+          activeDestination.latitude,
+          activeDestination.longitude,
+          renderDestinationMarkerHtml(activeDestination.name, theme.colors),
+          35,
+          () => onPressDestination?.(activeDestination)
+        );
+        destOverlay.setMap(map);
+        overlaysRef.current.push(destOverlay);
+      }
+
       return () => {
         overlaysRef.current.forEach((ov) => ov.setMap(null));
         overlaysRef.current = [];
+        googlePolylinesRef.current.forEach((pl) => pl.setMap(null));
+        googlePolylinesRef.current = [];
       };
     }, [
+      activeDestination,
       currentUserLocation,
+      destinationRoutes,
       mapType,
       mapZoomLevel,
       markers,
+      onPressDestination,
       sdkStatus,
       selectedUserId,
       theme.colors,
@@ -1076,6 +1375,46 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
           );
         }
       },
+      resetNorth: () => {
+        if (isFallbackForced) {
+          fallbackRef.current?.resetNorth();
+          return;
+        }
+        // Web MapView/Leaflet keeps north-up bearing by default; notify listeners cleanly
+      },
+      followLocation: (latitude, longitude, bearing, options) => {
+        if (isFallbackForced) {
+          fallbackRef.current?.focusOnLocation(latitude, longitude);
+          return;
+        }
+        let targetCenter = { lat: latitude, lng: longitude };
+        if (
+          options?.isNavigation !== false &&
+          typeof bearing === 'number' &&
+          Number.isFinite(bearing)
+        ) {
+          const rad = (bearing * Math.PI) / 180;
+          const metersAhead = 75;
+          const dLat = (metersAhead * Math.cos(rad)) / 111320;
+          const dLng =
+            (metersAhead * Math.sin(rad)) /
+            (111320 * Math.max(0.2, Math.cos((latitude * Math.PI) / 180)));
+          targetCenter = {
+            lat: latitude + dLat,
+            lng: longitude + dLng,
+          };
+        }
+        if (sdkStatus === 'READY' && mapInstanceRef.current) {
+          mapInstanceRef.current.panTo(targetCenter);
+          mapInstanceRef.current.setZoom(Math.min(MAX_MAP_ZOOM, options?.zoom ?? 17));
+          return;
+        }
+        leafletMapRef.current?.setView(
+          [targetCenter.lat, targetCenter.lng],
+          options?.zoom ?? 17,
+          { animate: true }
+        );
+      },
     }));
 
     if (isFallbackForced) {
@@ -1088,6 +1427,9 @@ export const InteractiveMap = forwardRef<InteractiveMapHandle, InteractiveMapPro
           selectedUserId={selectedUserId}
           mapType={mapType}
           bottomPadding={bottomPadding}
+          activeDestination={activeDestination}
+          destinationRoutes={destinationRoutes}
+          onPressDestination={onPressDestination}
           onSelectMember={onSelectMember}
         />
       );

@@ -4,5 +4,6 @@ public enum RoomMessageType {
     TEXT,
     SYSTEM,
     IMAGE,
-    LOCATION_PIN
+    LOCATION_PIN,
+    DESTINATION
 }

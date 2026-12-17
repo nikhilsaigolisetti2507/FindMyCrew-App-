@@ -308,7 +308,7 @@ async function startForegroundDeviceWatchImpl(
       {
         accuracy:
           options.highAccuracy !== false
-            ? ExpoLocation.Accuracy.High
+            ? ExpoLocation.Accuracy.BestForNavigation
             : ExpoLocation.Accuracy.Balanced,
         timeInterval: options.timeIntervalMs ?? 6000,
         distanceInterval: options.distanceIntervalMeters ?? 5,

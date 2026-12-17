@@ -46,7 +46,17 @@ export const LocationAccuracyIndicator: React.FC<
   let label = `Location Accuracy: ${formatAccuracyMeters(accuracyMeters)} • ${desc}`;
   let hint: string | null = null;
 
-  if (isLoading) {
+  if (!isLoading && !isStale && !isPrecisePermission) {
+    bg = theme.colors.warningSoft;
+    border = theme.colors.warningBorder;
+    textColor = theme.colors.onWarningSoft;
+    iconName = 'warning-outline';
+    label = compact
+      ? 'Approximate location only'
+      : `Approximate location only (${formatAccuracyMeters(accuracyMeters)})`;
+    hint =
+      'Only approximate location permission is granted. Enable Precise Location in device settings.';
+  } else if (isLoading) {
     bg = theme.colors.accentSoft;
     border = theme.colors.accentPrimary;
     textColor = theme.colors.onPrimarySoft;
@@ -78,14 +88,6 @@ export const LocationAccuracyIndicator: React.FC<
       'Weak GPS signal or indoors. Move to an area with a clearer view of the sky.';
   } else {
     label = 'Location Accuracy: Accuracy unavailable';
-  }
-
-  if (!isLoading && !isStale && !isPrecisePermission && !hint) {
-    bg = theme.colors.warningSoft;
-    border = theme.colors.warningBorder;
-    textColor = theme.colors.onWarningSoft;
-    iconName = 'warning-outline';
-    hint = 'Approximate location only. Enable Precise Location in device settings.';
   }
 
   return (

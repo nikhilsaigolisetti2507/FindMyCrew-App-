@@ -168,8 +168,41 @@ def generateLocalNetworkSecurityConfig = tasks.register("generateLocalNetworkSec
     }
 }
 
+def generatedMapAssetsRoot = layout.buildDirectory.dir("generated/mapAssets").get().asFile
+def copyMapLeafletAssets = tasks.register("copyMapLeafletAssets") {
+    File leafletDist = new File(projectRoot, "node_modules/leaflet/dist")
+    File outMapDir = new File(generatedMapAssetsRoot, "map")
+    inputs.files(new File(leafletDist, "leaflet.js"), new File(leafletDist, "leaflet.css"))
+    outputs.dir(generatedMapAssetsRoot)
+    doLast {
+        outMapDir.mkdirs()
+        copy {
+            from(new File(leafletDist, "leaflet.js"))
+            from(new File(leafletDist, "leaflet.css"))
+            into(outMapDir)
+        }
+    }
+}
+
 tasks.matching { it.name == "preBuild" }.configureEach {
     dependsOn(generateLocalNetworkSecurityConfig)
+    dependsOn(copyMapLeafletAssets)
+}
+
+def androidApiBaseUrlsSnapshot = [
+    resolveEnvOrProp(projectRoot, "EXPO_PUBLIC_API_BASE_URL"),
+    resolveEnvOrProp(projectRoot, "EXPO_PUBLIC_ANDROID_EMULATOR_API_BASE_URL"),
+    resolveEnvOrProp(projectRoot, "EXPO_PUBLIC_ANDROID_PHYSICAL_API_BASE_URL"),
+    resolveEnvOrProp(projectRoot, "EXPO_PUBLIC_BACKEND_TUNNEL_URL"),
+    resolveEnvOrProp(projectRoot, "EXPO_PUBLIC_MOBILE_API_BASE_URL")
+].join("|")
+
+tasks.matching { it.name.startsWith("createBundle") && it.name.endsWith("JsAndAssets") }.configureEach {
+    File rootEnvFile = new File(projectRoot, ".env")
+    if (rootEnvFile.exists()) {
+        inputs.file(rootEnvFile)
+    }
+    inputs.property("androidApiBaseUrls", androidApiBaseUrlsSnapshot)
 }
 
 def androidMapsApiKey = resolveEnvOrProp(
@@ -236,6 +269,7 @@ android {
     sourceSets {
         main {
             res.srcDir(localDevResRoot)
+            assets.srcDir(generatedMapAssetsRoot)
         }
     }
     androidResources {

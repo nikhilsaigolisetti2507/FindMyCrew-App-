@@ -1,6 +1,7 @@
 package com.findmycrew.controller;
 
 import com.findmycrew.dto.ApiErrorResponse;
+import com.findmycrew.dto.MarkRoomDeliveredRequest;
 import com.findmycrew.dto.MarkRoomReadRequest;
 import com.findmycrew.dto.SendRoomMessageRequest;
 import com.findmycrew.exception.BadRequestException;
@@ -57,6 +58,18 @@ public class ChatWebSocketController {
         UUID parsedRoomId = parseRoomId(roomId);
         Long upToSeq = payload != null ? payload.upToSeq() : null;
         roomChatService.markRoomAsRead(parsedRoomId, userPrincipal.getId(), upToSeq);
+    }
+
+    @MessageMapping("/rooms/{roomId}/chat/delivered")
+    public void handleMarkDelivered(
+        @DestinationVariable String roomId,
+        @Payload(required = false) MarkRoomDeliveredRequest payload,
+        Principal principal
+    ) {
+        UserPrincipal userPrincipal = requirePrincipal(principal);
+        UUID parsedRoomId = parseRoomId(roomId);
+        Long upToSeq = payload != null ? payload.upToSeq() : null;
+        roomChatService.markRoomAsDelivered(parsedRoomId, userPrincipal.getId(), upToSeq);
     }
 
     @MessageExceptionHandler(BadRequestException.class)

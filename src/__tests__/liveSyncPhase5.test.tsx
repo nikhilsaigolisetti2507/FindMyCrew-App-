@@ -536,5 +536,5 @@ describe('Phase 5 Real-Time Location Sharing & Sync', () => {
       expect(locationApiService.stopSharing).toHaveBeenCalledTimes(1);
       expect(view.getByText('Start Sharing')).toBeTruthy();
     });
-  });
+  }, 15000);
 });

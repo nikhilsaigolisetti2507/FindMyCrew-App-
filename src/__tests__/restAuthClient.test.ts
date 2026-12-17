@@ -268,6 +268,17 @@ describe('restAuthApiService & JWT tokenStorage', () => {
           }),
       })
       .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        text: async () =>
+          JSON.stringify({
+            status: 404,
+            code: 'ACCOUNT_NOT_FOUND',
+            message:
+              'No account exists with this email address. Please check your email or create an account.',
+          }),
+      })
+      .mockResolvedValueOnce({
         ok: true,
         status: 200,
         text: async () =>
@@ -299,6 +310,15 @@ describe('restAuthApiService & JWT tokenStorage', () => {
     await expect(restAuthApiService.getCurrentUser()).rejects.toMatchObject({
       errorType: 'INTERNAL_ERROR',
       status: 500,
+    });
+
+    await expect(
+      restAuthApiService.requestPasswordReset('  unregistered@findmycrew.app  ')
+    ).rejects.toMatchObject({
+      errorType: 'ACCOUNT_NOT_FOUND',
+      status: 404,
+      message:
+        'No account exists with this email address. Please check your email or create an account.',
     });
 
     const demoAuth = await restAuthApiService.demoLogin(true);
@@ -484,6 +504,11 @@ describe('restAuthApiService & JWT tokenStorage', () => {
       process.env.EXPO_PUBLIC_ANDROID_PHYSICAL_API_BASE_URL = 'http://192.168.1.50:8080/api';
       expect(resolveApiBaseUrl()).toBe('http://192.168.1.50:8080/api');
       expect(resolveWsBaseUrl()).toBe('ws://192.168.1.50:8080/ws');
+
+      // Trailing slash on physical device URL is normalized cleanly without double slashes
+      process.env.EXPO_PUBLIC_ANDROID_PHYSICAL_API_BASE_URL = 'http://192.168.55.105:8080/api/';
+      expect(resolveApiBaseUrl()).toBe('http://192.168.55.105:8080/api');
+      expect(resolveWsBaseUrl()).toBe('ws://192.168.55.105:8080/ws');
 
       // Android emulator
       Object.defineProperty(Platform, 'constants', {

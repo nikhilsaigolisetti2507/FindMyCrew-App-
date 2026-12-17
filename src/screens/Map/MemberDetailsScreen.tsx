@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import {
@@ -7,6 +7,7 @@ import {
   Avatar,
   EmptyState,
   LocationAccuracyIndicator,
+  MemberDetailsSkeleton,
   MockBanner,
   PrimaryButton,
   ScreenContainer,
@@ -15,7 +16,7 @@ import {
 } from '../../components';
 import { AppTheme, radius, spacing } from '../../theme';
 import { useTheme } from '../../context/ThemeContext';
-import { RootStackParamList } from '../../types';
+import { EMPTY_USER_PROFILE, RootStackParamList } from '../../types';
 import {
   useAuth,
   useCrew,
@@ -23,7 +24,6 @@ import {
   useLiveSync,
   useToast,
 } from '../../hooks';
-import { MOCK_CURRENT_USER } from '../../mock';
 import {
   classifyGpsAccuracy,
   getAccuracyDescription,
@@ -67,7 +67,7 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
 
   const [isLoadingMember, setIsLoadingMember] = useState(false);
 
-  const activeUser = user ?? MOCK_CURRENT_USER;
+  const activeUser = user ?? EMPTY_USER_PROFILE;
   const room = getRoomById(roomId);
   const members = getRoomMembers(roomId);
   const rawMember = members.find((m) => m.id === memberId);
@@ -91,10 +91,7 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
     return (
       <ScreenContainer>
         <AppHeader title="Member Details" />
-        <View style={{ paddingVertical: spacing.xxl, alignItems: 'center', gap: spacing.sm }}>
-          <ActivityIndicator size="small" color={theme.colors.accentSecondary} />
-          <Text style={styles.detailLabel}>Loading member telemetry...</Text>
-        </View>
+        <MemberDetailsSkeleton />
       </ScreenContainer>
     );
   }
@@ -122,6 +119,11 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
 
   const member = {
     ...rawMember,
+    online: isSelf
+      ? true
+      : syncedPresence
+      ? syncedPresence.isOnline
+      : Boolean(rawMember.online),
     presenceStatus: isSelf
       ? isSharingEnabled
         ? ('ONLINE' as const)
@@ -260,10 +262,12 @@ export const MemberDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         />
 
         <Text style={styles.name}>
-          {member.user.fullName}
-          {isSelf ? ' (You)' : ''}
+          {`${member.user.fullName}${isSelf ? ' (You)' : ''}`}
         </Text>
-        <Text style={styles.username}>@{member.user.username}</Text>
+        <Text style={styles.username}>{`@${member.user.username}`}</Text>
+        {member.user.bio ? (
+          <Text style={styles.bioText}>{member.user.bio}</Text>
+        ) : null}
 
         <View style={styles.badgeRow}>
           <StatusBadge
@@ -455,6 +459,13 @@ const createStyles = (theme: AppTheme) =>
     username: {
       ...theme.typography.caption,
       marginTop: 2,
+    },
+    bioText: {
+      ...theme.typography.body,
+      color: theme.colors.textSecondary,
+      textAlign: 'center',
+      marginTop: spacing.xs + 2,
+      maxWidth: 280,
     },
     badgeRow: {
       flexDirection: 'row',

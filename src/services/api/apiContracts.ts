@@ -31,6 +31,7 @@ export interface RegisterRequestDto {
   password: string;
   avatarColor?: string;
   profileImageUrl?: string | null;
+  bio?: string;
   termsAccepted?: boolean;
 }
 
@@ -94,12 +95,35 @@ export interface BackendHealthResult {
   databaseConnected?: boolean;
 }
 
+export interface ForgotPasswordResponseDto {
+  message: string;
+  devResetToken?: string | null;
+}
+
+export interface ChangePasswordRequestDto {
+  currentPassword: string;
+  newPassword: string;
+}
+
+export interface RequestEmailChangeDto {
+  currentPassword: string;
+  newEmail: string;
+}
+
+export interface ConfirmEmailChangeDto {
+  code: string;
+}
+
 export interface IAuthApiService {
   login(payload: LoginRequestDto): Promise<AuthResponseDto>;
   demoLogin(rememberMe?: boolean): Promise<AuthResponseDto>;
   register(payload: RegisterRequestDto): Promise<AuthResponseDto>;
   requestPasswordReset(email: string): Promise<ForgotPasswordResponseDto>;
+  validateResetToken?: (token: string) => Promise<{ message: string }>;
   resetPassword(payload: ResetPasswordRequestDto): Promise<{ message: string }>;
+  changePassword?: (payload: ChangePasswordRequestDto) => Promise<{ message: string }>;
+  requestEmailChange?: (payload: RequestEmailChangeDto) => Promise<ForgotPasswordResponseDto>;
+  confirmEmailChange?: (payload: ConfirmEmailChangeDto) => Promise<AuthResponseDto>;
   refreshSession?: (refreshToken: string) => Promise<AuthResponseDto>;
   getCurrentUser(): Promise<User>;
   updateProfile(payload: UpdateProfileRequestDto): Promise<User>;

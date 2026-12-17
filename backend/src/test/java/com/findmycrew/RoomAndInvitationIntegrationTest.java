@@ -312,11 +312,43 @@ class RoomAndInvitationIntegrationTest {
             .andExpect(status().isOk());
 
         // Promote outsider after they join so we also verify admin transfer + role update
+        // Replaced initial invite code & its QR payload must be rejected immediately
         mockMvc.perform(
                 post("/api/rooms/join-by-code")
                     .header("Authorization", "Bearer " + outsider.token())
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(objectMapper.writeValueAsString(new JoinRoomRequest(initialInviteCode)))
+            )
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVITATION_REVOKED"));
+
+        mockMvc.perform(
+                post("/api/rooms/join-by-qr")
+                    .header("Authorization", "Bearer " + outsider.token())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(
+                        new JoinRoomRequest("findmycrew://join/" + initialInviteCode)
+                    ))
+            )
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVITATION_REVOKED"));
+
+        MvcResult regenResult = mockMvc.perform(
+                post("/api/rooms/" + roomId + "/invite-code/regenerate")
+                    .header("Authorization", "Bearer " + admin.token())
+            )
+            .andExpect(status().isOk())
+            .andReturn();
+        String latestActiveCode = objectMapper
+            .readTree(regenResult.getResponse().getContentAsString())
+            .get("inviteCode")
+            .asText();
+
+        mockMvc.perform(
+                post("/api/rooms/join-by-code")
+                    .header("Authorization", "Bearer " + outsider.token())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(new JoinRoomRequest(latestActiveCode)))
             )
             .andExpect(status().isOk());
 

@@ -50,6 +50,9 @@ public class RefreshToken {
     @Column(name = "replaced_by_token_hash", length = 128)
     private String replacedByTokenHash;
 
+    @Column(name = "session_id", length = 64)
+    private String sessionId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -110,6 +113,14 @@ public class RefreshToken {
 
     public void setReplacedByTokenHash(String replacedByTokenHash) {
         this.replacedByTokenHash = replacedByTokenHash;
+    }
+
+    public String getSessionId() {
+        return sessionId;
+    }
+
+    public void setSessionId(String sessionId) {
+        this.sessionId = sessionId;
     }
 
     public Instant getCreatedAt() {

@@ -10,6 +10,7 @@ import com.findmycrew.model.RoomMember;
 import com.findmycrew.model.RoomRole;
 import com.findmycrew.repository.RoomChatReadStateRepository;
 import com.findmycrew.repository.RoomMemberRepository;
+import com.findmycrew.repository.RoomMessageReceiptRepository;
 import com.findmycrew.repository.RoomRepository;
 import java.util.List;
 import java.util.UUID;
@@ -26,6 +27,7 @@ public class MemberService {
     private final RoomMemberRepository roomMemberRepository;
     private final RoomRepository roomRepository;
     private final RoomChatReadStateRepository roomChatReadStateRepository;
+    private final RoomMessageReceiptRepository roomMessageReceiptRepository;
     private final RoomService roomService;
     private final NotificationService notificationService;
 
@@ -33,12 +35,14 @@ public class MemberService {
         RoomMemberRepository roomMemberRepository,
         RoomRepository roomRepository,
         RoomChatReadStateRepository roomChatReadStateRepository,
+        RoomMessageReceiptRepository roomMessageReceiptRepository,
         RoomService roomService,
         NotificationService notificationService
     ) {
         this.roomMemberRepository = roomMemberRepository;
         this.roomRepository = roomRepository;
         this.roomChatReadStateRepository = roomChatReadStateRepository;
+        this.roomMessageReceiptRepository = roomMessageReceiptRepository;
         this.roomService = roomService;
         this.notificationService = notificationService;
     }
@@ -94,6 +98,7 @@ public class MemberService {
         roomMemberRepository.delete(target);
         roomMemberRepository.flush();
         roomChatReadStateRepository.deleteByRoomIdAndUserId(roomId, targetUserId);
+        roomMessageReceiptRepository.deleteByRoomIdAndRecipientId(roomId, targetUserId);
         notificationService.notifyMemberRemoved(room, removedUser, adminUser);
         log.info("Removed member userId={} from roomId={} by adminId={}", targetUserId, roomId, requesterId);
     }

@@ -184,8 +184,20 @@ object OfflineLocationSyncHelper {
                 method = "POST",
                 fullUrl = "$apiBaseUrl/locations/sync-batch",
                 token = token,
-                jsonBody = payload.toString()
+                jsonBody = payload.toString(),
+                backgroundService = true
             )
+
+            if (isSessionEvictionResponse(httpResult)) {
+                handleNativeSessionEvicted(appCtx, httpResult.body)
+                return BatchSyncOutcome(
+                    syncedCount = totalSynced,
+                    remainingCount = db.getPendingCount(),
+                    online = true,
+                    retryableFailure = false,
+                    authRejected = true
+                )
+            }
 
             if (httpResult.statusCode == 401 && tryRefreshAccessTokenSynchronously(appCtx)) {
                 val refreshedToken = SyncConfigPreferences.getAuthToken(appCtx) ?: token
@@ -193,7 +205,8 @@ object OfflineLocationSyncHelper {
                     method = "POST",
                     fullUrl = "$apiBaseUrl/locations/sync-batch",
                     token = refreshedToken,
-                    jsonBody = payload.toString()
+                    jsonBody = payload.toString(),
+                    backgroundService = true
                 )
             }
 
@@ -225,6 +238,9 @@ object OfflineLocationSyncHelper {
                 }
                 401, 403 -> {
                     Log.w(TAG, "Offline batch sync rejected by server status=${httpResult.statusCode}")
+                    if (isSessionEvictionResponse(httpResult)) {
+                        handleNativeSessionEvicted(appCtx, httpResult.body)
+                    }
                     return BatchSyncOutcome(
                         syncedCount = totalSynced,
                         remainingCount = db.getPendingCount(),
@@ -308,18 +324,57 @@ object OfflineLocationSyncHelper {
             method = "PUT",
             fullUrl = "$apiBaseUrl/locations/update",
             token = token,
-            jsonBody = payload.toString()
+            jsonBody = payload.toString(),
+            backgroundService = true
         )
+        if (isSessionEvictionResponse(result)) {
+            handleNativeSessionEvicted(context, result.body)
+            return false
+        }
         if (result.statusCode == 401 && tryRefreshAccessTokenSynchronously(context)) {
             val refreshedToken = SyncConfigPreferences.getAuthToken(context) ?: return false
             result = executeJsonRequest(
                 method = "PUT",
                 fullUrl = "$apiBaseUrl/locations/update",
                 token = refreshedToken,
-                jsonBody = payload.toString()
+                jsonBody = payload.toString(),
+                backgroundService = true
             )
+            if (isSessionEvictionResponse(result)) {
+                handleNativeSessionEvicted(context, result.body)
+                return false
+            }
         }
         return result.statusCode in 200..299
+    }
+
+    private fun isSessionEvictionResponse(result: HttpCallResult): Boolean {
+        if (result.statusCode != 401 && result.statusCode != 403) return false
+        val body = result.body ?: return false
+        return body.contains("SESSION_REPLACED", ignoreCase = true) ||
+            body.contains("TOKEN_REVOKED", ignoreCase = true)
+    }
+
+    private fun handleNativeSessionEvicted(context: Context, body: String?) {
+        val appCtx = context.applicationContext
+        val isReplaced = body?.contains("SESSION_REPLACED", ignoreCase = true) == true
+        val code = if (isReplaced) "SESSION_REPLACED" else "TOKEN_REVOKED"
+        val defaultMsg = if (isReplaced) {
+            "Your account was logged in on another device. You have been logged out."
+        } else {
+            "Your session was signed out or revoked. Please sign in again."
+        }
+        val parsedMsg = runCatching {
+            JSONObject(body ?: "{}").optString("message", "").trim()
+        }.getOrNull().orEmpty().ifEmpty { defaultMsg }
+
+        SyncConfigPreferences.clearAuthAndDisable(appCtx)
+        OfflineLocationSyncWorker.cancelPendingSync(appCtx)
+        LocationTrackingForegroundService.stopService(appCtx)
+        FindMyCrewLocationModule.emitNativeEvent(
+            "FindMyCrewNativeSessionReplaced",
+            mapOf("code" to code, "message" to parsedMsg)
+        )
     }
 
     private fun tryRefreshAccessTokenSynchronously(context: Context): Boolean {
@@ -337,6 +392,10 @@ object OfflineLocationSyncHelper {
             token = null,
             jsonBody = body
         )
+        if (isSessionEvictionResponse(result)) {
+            handleNativeSessionEvicted(context, result.body)
+            return false
+        }
         if (result.statusCode != 200 || result.body.isNullOrBlank()) {
             return false
         }
@@ -364,7 +423,8 @@ object OfflineLocationSyncHelper {
         method: String,
         fullUrl: String,
         token: String?,
-        jsonBody: String?
+        jsonBody: String?,
+        backgroundService: Boolean = false
     ): HttpCallResult {
         var connection: HttpURLConnection? = null
         return try {
@@ -376,6 +436,9 @@ object OfflineLocationSyncHelper {
                 useCaches = false
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Content-Type", "application/json")
+                if (backgroundService) {
+                    setRequestProperty("X-FindMyCrew-Tracking-Mode", "background-service")
+                }
                 if (!token.isNullOrBlank()) {
                     setRequestProperty("Authorization", "Bearer $token")
                 }

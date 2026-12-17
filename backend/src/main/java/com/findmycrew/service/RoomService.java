@@ -19,8 +19,11 @@ import com.findmycrew.model.User;
 import com.findmycrew.model.UserLatestLocation;
 import com.findmycrew.repository.RoomActivityEventRepository;
 import com.findmycrew.repository.RoomChatReadStateRepository;
+import com.findmycrew.repository.RoomDestinationRepository;
 import com.findmycrew.repository.RoomInvitationRepository;
 import com.findmycrew.repository.RoomMemberRepository;
+import com.findmycrew.repository.RoomMessageHiddenRepository;
+import com.findmycrew.repository.RoomMessageReceiptRepository;
 import com.findmycrew.repository.RoomMessageRepository;
 import com.findmycrew.repository.RoomRepository;
 import com.findmycrew.repository.UserLatestLocationRepository;
@@ -36,6 +39,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -57,6 +61,8 @@ public class RoomService {
     private final RoomMemberRepository roomMemberRepository;
     private final RoomInvitationRepository roomInvitationRepository;
     private final RoomMessageRepository roomMessageRepository;
+    private final RoomMessageReceiptRepository roomMessageReceiptRepository;
+    private final RoomMessageHiddenRepository roomMessageHiddenRepository;
     private final RoomChatReadStateRepository roomChatReadStateRepository;
     private final RoomActivityEventRepository roomActivityEventRepository;
     private final UserLatestLocationRepository latestLocationRepository;
@@ -65,12 +71,20 @@ public class RoomService {
     private final InviteCodeGenerator inviteCodeGenerator;
     private final NotificationService notificationService;
     private final RoomActivityService roomActivityService;
+    private RoomDestinationRepository roomDestinationRepository;
+
+    @Autowired(required = false)
+    public void setRoomDestinationRepository(RoomDestinationRepository roomDestinationRepository) {
+        this.roomDestinationRepository = roomDestinationRepository;
+    }
 
     public RoomService(
         RoomRepository roomRepository,
         RoomMemberRepository roomMemberRepository,
         RoomInvitationRepository roomInvitationRepository,
         RoomMessageRepository roomMessageRepository,
+        RoomMessageReceiptRepository roomMessageReceiptRepository,
+        RoomMessageHiddenRepository roomMessageHiddenRepository,
         RoomChatReadStateRepository roomChatReadStateRepository,
         RoomActivityEventRepository roomActivityEventRepository,
         UserLatestLocationRepository latestLocationRepository,
@@ -84,6 +98,8 @@ public class RoomService {
         this.roomMemberRepository = roomMemberRepository;
         this.roomInvitationRepository = roomInvitationRepository;
         this.roomMessageRepository = roomMessageRepository;
+        this.roomMessageReceiptRepository = roomMessageReceiptRepository;
+        this.roomMessageHiddenRepository = roomMessageHiddenRepository;
         this.roomChatReadStateRepository = roomChatReadStateRepository;
         this.roomActivityEventRepository = roomActivityEventRepository;
         this.latestLocationRepository = latestLocationRepository;
@@ -210,9 +226,15 @@ public class RoomService {
         );
         List<RoomMemberDto> memberDtos = enrichMembersWithPresence(activeMembers, requesterId);
 
+        Instant now = Instant.now();
         List<RoomInvitationDto> invitationDtos = roomInvitationRepository
             .findAllByRoomIdWithUsers(roomId)
             .stream()
+            .filter(inv -> inv.getStatus() == InvitationStatus.ACTIVE)
+            .filter(inv -> inv.getExpiresAt().isAfter(now))
+            .filter(inv -> inv.getMaxUses() == null || inv.getUsageCount() < inv.getMaxUses())
+            .filter(inv -> inv.getInvitedUser() != null
+                || inv.getInvitationCode().equalsIgnoreCase(room.getInviteCode()))
             .map(RoomInvitationDto::from)
             .toList();
 
@@ -228,17 +250,17 @@ public class RoomService {
 
     @Transactional
     public RoomDto regenerateRoomInviteCode(UUID roomId, UUID requesterId) {
-        Room room = requireActiveRoom(roomId);
+        Room room = requireActiveRoomForUpdate(roomId);
         RoomMember adminMember = requireAdminMembership(roomId, requesterId);
 
-        String previousCode = room.getInviteCode();
-        List<RoomInvitation> existingInvites = roomInvitationRepository.findAllByRoomIdWithUsers(roomId);
-        for (RoomInvitation inv : existingInvites) {
-            if (inv.getStatus() == InvitationStatus.ACTIVE
-                && inv.getInvitationCode().equalsIgnoreCase(previousCode)) {
-                inv.setStatus(InvitationStatus.REVOKED);
-                roomInvitationRepository.save(inv);
-            }
+        List<RoomInvitation> activeOpenInvites =
+            roomInvitationRepository.findActiveOpenRoomInvitationsForUpdate(roomId);
+        for (RoomInvitation inv : activeOpenInvites) {
+            inv.setStatus(InvitationStatus.REVOKED);
+        }
+        if (!activeOpenInvites.isEmpty()) {
+            roomInvitationRepository.saveAll(activeOpenInvites);
+            roomInvitationRepository.flush();
         }
 
         String nextCode = inviteCodeGenerator.generateUniqueCode();
@@ -298,8 +320,13 @@ public class RoomService {
             if (activeMembers.size() <= 1) {
         room.setActive(false);
         roomRepository.save(room);
+        if (roomDestinationRepository != null) {
+            roomDestinationRepository.deleteByRoomId(roomId);
+        }
         roomActivityEventRepository.deleteByRoomId(roomId);
         roomChatReadStateRepository.deleteByRoomId(roomId);
+        roomMessageHiddenRepository.deleteByRoomId(roomId);
+        roomMessageReceiptRepository.deleteByRoomId(roomId);
         roomMessageRepository.deleteByRoomId(roomId);
         roomInvitationRepository.deleteByRoomId(roomId);
         roomMemberRepository.delete(membership);
@@ -320,6 +347,7 @@ User leavingUser = membership.getUser();
 roomMemberRepository.delete(membership);
 roomMemberRepository.flush();
 roomChatReadStateRepository.deleteByRoomIdAndUserId(roomId, requesterId);
+roomMessageReceiptRepository.deleteByRoomIdAndRecipientId(roomId, requesterId);
 notificationService.notifyMemberLeftRoom(room, leavingUser, remaining);
 roomActivityService.recordEvent(
     room,
@@ -352,7 +380,12 @@ public void deleteRoom(UUID roomId, UUID requesterId) {
     requireAdminMembership(roomId, requesterId);
 
     roomActivityEventRepository.deleteByRoomId(roomId);
+    if (roomDestinationRepository != null) {
+        roomDestinationRepository.deleteByRoomId(roomId);
+    }
     roomChatReadStateRepository.deleteByRoomId(roomId);
+    roomMessageHiddenRepository.deleteByRoomId(roomId);
+    roomMessageReceiptRepository.deleteByRoomId(roomId);
     roomMessageRepository.deleteByRoomId(roomId);
     roomInvitationRepository.deleteByRoomId(roomId);
     roomMemberRepository.deleteByRoomId(roomId);
@@ -405,6 +438,15 @@ public void deleteRoom(UUID roomId, UUID requesterId) {
 
     public Room requireActiveRoom(UUID roomId) {
         Room room = roomRepository.findByIdWithCreator(roomId)
+            .orElseThrow(() -> new ResourceNotFoundException("ROOM_NOT_FOUND", "Room not found."));
+        if (!room.isActive()) {
+            throw new ResourceNotFoundException("ROOM_INACTIVE", "This room is no longer active.");
+        }
+        return room;
+    }
+
+    public Room requireActiveRoomForUpdate(UUID roomId) {
+        Room room = roomRepository.findByIdForUpdate(roomId)
             .orElseThrow(() -> new ResourceNotFoundException("ROOM_NOT_FOUND", "Room not found."));
         if (!room.isActive()) {
             throw new ResourceNotFoundException("ROOM_INACTIVE", "This room is no longer active.");

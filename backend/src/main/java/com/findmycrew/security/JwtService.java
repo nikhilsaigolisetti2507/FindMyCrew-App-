@@ -42,11 +42,15 @@ public class JwtService {
         Instant issuedAt = Instant.now();
         Instant expiresAt = issuedAt.plusMillis(properties.getExpirationMs());
         String jti = UUID.randomUUID().toString();
-        String token = Jwts.builder()
+        var builder = Jwts.builder()
             .id(jti)
             .subject(user.getId().toString())
             .claim("email", user.getEmail())
-            .claim("username", user.getUsername())
+            .claim("username", user.getUsername());
+        if (user.getActiveSessionId() != null && !user.getActiveSessionId().isBlank()) {
+            builder.claim("sid", user.getActiveSessionId());
+        }
+        String token = builder
             .issuedAt(Date.from(issuedAt))
             .expiration(Date.from(expiresAt))
             .signWith(signingKey)
@@ -56,6 +60,10 @@ public class JwtService {
 
     public String extractJti(Claims claims) {
         return claims != null ? claims.getId() : null;
+    }
+
+    public String extractSessionId(Claims claims) {
+        return claims != null ? claims.get("sid", String.class) : null;
     }
 
     public UUID extractUserId(String token) {

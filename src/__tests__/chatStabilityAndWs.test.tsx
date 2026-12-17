@@ -25,7 +25,14 @@ import { ChatRoomSummary, RoomChatEvent, RoomChatMessage } from '../types';
 type StompClientConfig = NonNullable<ConstructorParameters<typeof Client>[0]>;
 
 const mockConnListeners = new Set<(state: string) => void>();
-const mockChatCallbacks = new Map<string, (event: RoomChatEvent) => void>();
+const mockChatListenerSets = new Map<string, Set<(event: RoomChatEvent) => void>>();
+const mockChatCallbacks = {
+  get: (roomId: string) => (event: RoomChatEvent) => {
+    mockChatListenerSets.get(roomId)?.forEach((fn) => fn(event));
+  },
+  has: (roomId: string) => (mockChatListenerSets.get(roomId)?.size ?? 0) > 0,
+  clear: () => mockChatListenerSets.clear(),
+};
 let mockWsConnected = false;
 let mockWsState = 'DISCONNECTED';
 const mockRetryConnection = jest.fn(async () => undefined);
@@ -63,9 +70,14 @@ jest.mock('../services/websocket/locationWebSocketClient', () => {
       subscribeRoomLocations: jest.fn(() => jest.fn()),
       subscribeRoomChat: jest.fn(
         (roomId: string, cb: (event: RoomChatEvent) => void) => {
-          mockChatCallbacks.set(roomId, cb);
+          let listeners = mockChatListenerSets.get(roomId);
+          if (!listeners) {
+            listeners = new Set();
+            mockChatListenerSets.set(roomId, listeners);
+          }
+          listeners.add(cb);
           return () => {
-            mockChatCallbacks.delete(roomId);
+            listeners?.delete(cb);
           };
         }
       ),

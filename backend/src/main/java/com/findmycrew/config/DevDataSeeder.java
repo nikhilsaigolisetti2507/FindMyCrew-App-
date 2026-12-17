@@ -23,9 +23,10 @@ public class DevDataSeeder {
         DemoProperties demoProperties
     ) {
         return args -> {
-            if (demoProperties.isEnabled()
-                && !demoProperties.getEmail().isBlank()
-                && !demoProperties.getPassword().isBlank()) {
+            if (!demoProperties.isEnabled()) {
+                return;
+            }
+            if (!demoProperties.getEmail().isBlank() && !demoProperties.getPassword().isBlank()) {
                 seedUserIfMissing(
                     userRepository,
                     encoder,
@@ -37,16 +38,6 @@ public class DevDataSeeder {
                     demoProperties.getBio()
                 );
             }
-            seedUserIfMissing(
-                userRepository,
-                encoder,
-                "Maya Lin",
-                "maya.lin",
-                "maya@findmycrew.app",
-                "crewpass123",
-                "#4F8460",
-                "Trail runner and coffee enthusiast."
-            );
         };
     }
 

@@ -1,19 +1,23 @@
 import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import {
   AppTextInput,
+  Avatar,
+  BrandLogo,
   IconButton,
   MockBanner,
   PrimaryButton,
   ScreenContainer,
+  SecondaryButton,
+  SquareAvatarCropModal,
 } from '../../components';
 import { AppTheme, radius, spacing } from '../../theme';
 import { useTheme } from '../../context/ThemeContext';
 import { RootStackParamList } from '../../types';
 import { useAuth, useToast } from '../../hooks';
-import { getApiErrorBannerTitle } from '../../services';
+import { getApiErrorBannerTitle, mediaApiService } from '../../services';
 import {
   validateConfirmPassword,
   validateEmail,
@@ -36,9 +40,10 @@ interface FormErrors {
 export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
-  const { register, isLoading } = useAuth();
+  const { register, updateProfile, isLoading } = useAuth();
   const { showToast } = useToast();
 
+  const [step, setStep] = useState<1 | 2>(1);
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [usernameEdited, setUsernameEdited] = useState(false);
@@ -46,9 +51,24 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [bio, setBio] = useState('');
+  const [croppedAvatar, setCroppedAvatar] = useState<{
+    uri: string;
+    fileName: string;
+    mimeType: string;
+  } | null>(null);
+  const [cropModalVisible, setCropModalVisible] = useState(false);
+  const [isCompletingSignup, setIsCompletingSignup] = useState(false);
   const [submitError, setSubmitError] = useState<string | undefined>();
   const [submitErrorTitle, setSubmitErrorTitle] = useState<string>('Registration Error');
   const [errors, setErrors] = useState<FormErrors>({});
+
+  const deriveInitials = (rawName: string) => {
+    const parts = rawName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return 'FM';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  };
 
   const deriveUsername = (rawName: string) =>
     rawName
@@ -58,7 +78,7 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
       .replace(/^\.+|\.+$/g, '')
       .slice(0, 24);
 
-  const handleRegister = async () => {
+  const handleContinueToProfileStep = () => {
     const resolvedUsername = username.trim() || deriveUsername(fullName);
     const nameRes = validateFullName(fullName);
     const userRes = validateUsername(resolvedUsername);
@@ -92,15 +112,56 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
 
     setErrors({});
     setSubmitError(undefined);
+    setStep(2);
+  };
+
+  const handleCompleteRegistration = async (skipOptionalFields: boolean) => {
+    if (isCompletingSignup || isLoading) return;
+    const resolvedUsername = username.trim() || deriveUsername(fullName);
+    const trimmedBio = skipOptionalFields ? '' : bio.trim();
+
+    setSubmitError(undefined);
+    setIsCompletingSignup(true);
     try {
-      await register({
+      const createdUser = await register({
         fullName,
         username: resolvedUsername,
         email,
         password,
         avatarColor: theme.colors.crewPalette[0],
+        bio: trimmedBio || undefined,
         termsAccepted: true,
       });
+
+      if (!skipOptionalFields && croppedAvatar) {
+        try {
+          const uploaded = await mediaApiService.uploadImage(
+            {
+              uri: croppedAvatar.uri,
+              fileName: croppedAvatar.fileName,
+              mimeType: croppedAvatar.mimeType,
+            },
+            'AVATAR'
+          );
+          await updateProfile({
+            fullName: createdUser.fullName,
+            username: createdUser.username,
+            bio: trimmedBio || createdUser.bio,
+            avatarColor: createdUser.avatarColor,
+            profileImageUrl: uploaded.url,
+            sharingPrecision: createdUser.sharingPrecision,
+          });
+        } catch {
+          showToast(
+            'Account Created',
+            'Your account is ready. Profile photo upload failed — you can retry from Profile.',
+            'info'
+          );
+          navigation.replace('MainTabs');
+          return;
+        }
+      }
+
       showToast(
         'Account Created',
         'Welcome to FindMyCrew! Location sharing stays paused until you enable it.',
@@ -114,8 +175,14 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
       setSubmitErrorTitle(title);
       setSubmitError(message);
       showToast(title, message, 'error');
+    } finally {
+      setIsCompletingSignup(false);
     }
   };
+
+  const busy = isLoading || isCompletingSignup;
+  const userInitials = deriveInitials(fullName);
+  const avatarColor = theme.colors.crewPalette[0];
 
   return (
     <ScreenContainer scrollable contentContainerStyle={styles.scrollContent}>
@@ -124,22 +191,41 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
           <IconButton
             icon="arrow-back"
             onPress={() => {
+              if (step === 2) {
+                setSubmitError(undefined);
+                setStep(1);
+                return;
+              }
               if (navigation.canGoBack()) {
                 navigation.goBack();
               } else {
                 navigation.replace('Onboarding');
               }
             }}
-            accessibilityLabel="Back"
+            accessibilityLabel={step === 2 ? 'Back to account details' : 'Back'}
             size={40}
           />
-          <Text style={styles.stepLabel}>Step 1 of 1</Text>
+          <View style={styles.topRightBrand}>
+            <BrandLogo
+              size="sm"
+              layout="inline"
+              showText={false}
+              testID="register-brand-logo"
+            />
+            <Text style={styles.stepLabel} testID="register-step-label">
+              Step {step} of 2
+            </Text>
+          </View>
         </View>
 
         <View style={styles.headingBlock}>
-          <Text style={styles.title}>Create your account</Text>
+          <Text style={styles.title}>
+            {step === 1 ? 'Create your account' : 'Set up your profile'}
+          </Text>
           <Text style={styles.subtitle}>
-            Use your real name so friends recognize you on the map.
+            {step === 1
+              ? 'Use your real name so friends recognize you on the map.'
+              : 'Add a profile photo and short bio so friends recognize you, or skip for now.'}
           </Text>
         </View>
 
@@ -152,114 +238,205 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
           />
         ) : null}
 
-        <AppTextInput
-          label="Full name"
-          placeholder="Maya Chen"
-          autoCapitalize="words"
-          value={fullName}
-          onChangeText={(t) => {
-            setFullName(t);
-            if (!usernameEdited) {
-              setUsername(deriveUsername(t));
-            }
-            if (errors.fullName) setErrors((p) => ({ ...p, fullName: undefined }));
-          }}
-          error={errors.fullName}
-        />
+        {step === 1 ? (
+          <>
+            <AppTextInput
+              label="Full name"
+              placeholder="Enter your full name"
+              autoCapitalize="words"
+              value={fullName}
+              onChangeText={(t) => {
+                setFullName(t);
+                if (!usernameEdited) {
+                  setUsername(deriveUsername(t));
+                }
+                if (errors.fullName) setErrors((p) => ({ ...p, fullName: undefined }));
+              }}
+              error={errors.fullName}
+            />
 
-        <AppTextInput
-          label="Handle"
-          placeholder="maya.chen"
-          leftIcon="at"
-          autoCapitalize="none"
-          autoCorrect={false}
-          value={username}
-          onChangeText={(t) => {
-            setUsernameEdited(true);
-            setUsername(t.toLowerCase());
-            if (errors.username) setErrors((p) => ({ ...p, username: undefined }));
-          }}
-          error={errors.username}
-        />
+            <AppTextInput
+              label="Handle"
+              placeholder="Enter a username"
+              leftIcon="at"
+              autoCapitalize="none"
+              autoCorrect={false}
+              value={username}
+              onChangeText={(t) => {
+                setUsernameEdited(true);
+                setUsername(t.toLowerCase());
+                if (errors.username) setErrors((p) => ({ ...p, username: undefined }));
+              }}
+              error={errors.username}
+            />
 
-        <AppTextInput
-          label="Email address"
-          placeholder="maya.chen@findmycrew.app"
-          leftIcon="mail-outline"
-          keyboardType="email-address"
-          autoCapitalize="none"
-          autoCorrect={false}
-          value={email}
-          onChangeText={(t) => {
-            setEmail(t);
-            if (errors.email) setErrors((p) => ({ ...p, email: undefined }));
-          }}
-          error={errors.email}
-        />
+            <AppTextInput
+              label="Email address"
+              placeholder="Enter your email address"
+              leftIcon="mail-outline"
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              value={email}
+              onChangeText={(t) => {
+                setEmail(t);
+                if (errors.email) setErrors((p) => ({ ...p, email: undefined }));
+              }}
+              error={errors.email}
+            />
 
-        <AppTextInput
-          label="Password"
-          placeholder="At least 6 characters"
-          leftIcon="lock-closed-outline"
-          isPassword
-          helperText="Include a number or symbol for account safety"
-          value={password}
-          onChangeText={(t) => {
-            setPassword(t);
-            if (errors.password) setErrors((p) => ({ ...p, password: undefined }));
-          }}
-          error={errors.password}
-        />
+            <AppTextInput
+              label="Password"
+              placeholder="At least 6 characters"
+              leftIcon="lock-closed-outline"
+              isPassword
+              helperText="Include a number or symbol for account safety"
+              value={password}
+              onChangeText={(t) => {
+                setPassword(t);
+                if (errors.password) setErrors((p) => ({ ...p, password: undefined }));
+              }}
+              error={errors.password}
+            />
 
-        <AppTextInput
-          label="Confirm password"
-          placeholder="Re-enter password"
-          leftIcon="shield-checkmark-outline"
-          isPassword
-          value={confirmPassword}
-          onChangeText={(t) => {
-            setConfirmPassword(t);
-            if (errors.confirmPassword) {
-              setErrors((p) => ({ ...p, confirmPassword: undefined }));
-            }
-          }}
-          error={errors.confirmPassword}
-        />
+            <AppTextInput
+              label="Confirm password"
+              placeholder="Re-enter password"
+              leftIcon="shield-checkmark-outline"
+              isPassword
+              value={confirmPassword}
+              onChangeText={(t) => {
+                setConfirmPassword(t);
+                if (errors.confirmPassword) {
+                  setErrors((p) => ({ ...p, confirmPassword: undefined }));
+                }
+              }}
+              error={errors.confirmPassword}
+            />
 
-        <TouchableOpacity
-          activeOpacity={0.8}
-          onPress={() => {
-            setTermsAccepted((prev) => !prev);
-            if (errors.terms) setErrors((p) => ({ ...p, terms: undefined }));
-          }}
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: termsAccepted }}
-          testID="register-terms-checkbox"
-          style={styles.termsRow}
-        >
-          <View style={[styles.checkbox, termsAccepted && styles.checkboxChecked]}>
-            {termsAccepted ? (
-              <Ionicons name="checkmark" size={13} color={theme.colors.onPrimary} />
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => {
+                setTermsAccepted((prev) => !prev);
+                if (errors.terms) setErrors((p) => ({ ...p, terms: undefined }));
+              }}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: termsAccepted }}
+              testID="register-terms-checkbox"
+              style={styles.termsRow}
+            >
+              <View style={[styles.checkbox, termsAccepted && styles.checkboxChecked]}>
+                {termsAccepted ? (
+                  <Ionicons name="checkmark" size={13} color={theme.colors.onPrimary} />
+                ) : null}
+              </View>
+              <Text style={styles.termsText}>
+                I agree to the{' '}
+                <Text style={styles.termsBold}>Terms of Service</Text> and{' '}
+                <Text style={styles.termsBold}>Privacy Policy</Text>. My location is
+                only shared with rooms I join.
+              </Text>
+            </TouchableOpacity>
+            {errors.terms ? (
+              <Text style={styles.termsError}>{errors.terms}</Text>
             ) : null}
-          </View>
-          <Text style={styles.termsText}>
-            I agree to the{' '}
-            <Text style={styles.termsBold}>Terms of Service</Text> and{' '}
-            <Text style={styles.termsBold}>Privacy Policy</Text>. My location is
-            only shared with rooms I join.
-          </Text>
-        </TouchableOpacity>
-        {errors.terms ? (
-          <Text style={styles.termsError}>{errors.terms}</Text>
-        ) : null}
 
-        <PrimaryButton
-          title="Create account"
-          loading={isLoading}
-          onPress={handleRegister}
-          testID="register-submit-btn"
-          style={styles.submitBtn}
-        />
+            <PrimaryButton
+              title="Continue"
+              icon="arrow-forward"
+              onPress={handleContinueToProfileStep}
+              testID="register-submit-btn"
+              style={styles.submitBtn}
+            />
+          </>
+        ) : (
+          <View style={styles.profileStepCard} testID="register-profile-step">
+            <View style={styles.avatarSetupRow}>
+              <View style={styles.avatarPreviewWrap}>
+                {croppedAvatar ? (
+                  <Image
+                    source={{ uri: croppedAvatar.uri }}
+                    style={styles.croppedSquareThumb}
+                    testID="register-avatar-preview"
+                  />
+                ) : (
+                  <Avatar
+                    initials={userInitials}
+                    color={avatarColor}
+                    size={84}
+                    ringColor={theme.colors.accentPrimary}
+                  />
+                )}
+              </View>
+
+              <View style={styles.avatarMetaCol}>
+                <Text style={styles.avatarCardTitle}>Profile Picture (Optional)</Text>
+                <Text style={styles.avatarCardHint}>
+                  Take a camera photo or pick from gallery with a 1:1 square crop.
+                </Text>
+                <View style={styles.avatarBtnRow}>
+                  <SecondaryButton
+                    title={croppedAvatar ? 'Change Photo' : 'Set Profile Photo'}
+                    icon="camera-outline"
+                    variant="outline"
+                    disabled={busy}
+                    onPress={() => setCropModalVisible(true)}
+                    testID="register-photo-pick-btn"
+                  />
+                  {croppedAvatar ? (
+                    <TouchableOpacity
+                      onPress={() => setCroppedAvatar(null)}
+                      disabled={busy}
+                      style={styles.removeAvatarBtn}
+                      accessibilityRole="button"
+                      accessibilityLabel="Remove selected profile photo"
+                      testID="register-photo-remove-btn"
+                    >
+                      <Ionicons
+                        name="trash-outline"
+                        size={16}
+                        color={theme.colors.danger}
+                      />
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              </View>
+            </View>
+
+            <AppTextInput
+              label="Bio (Optional)"
+              placeholder="Tell friends what you're up to or your crew role..."
+              multiline
+              maxLength={240}
+              value={bio}
+              onChangeText={setBio}
+              helperText={`${bio.length}/240 characters`}
+              testID="register-bio-input"
+            />
+
+            <View style={styles.step2Actions}>
+              <PrimaryButton
+                title={busy ? 'Creating Account...' : 'Create Account'}
+                icon="checkmark-circle-outline"
+                loading={busy}
+                onPress={() => {
+                  handleCompleteRegistration(false).catch(() => undefined);
+                }}
+                testID="register-complete-btn"
+              />
+
+              <SecondaryButton
+                title="Skip for now"
+                variant="outline"
+                disabled={busy}
+                onPress={() => {
+                  handleCompleteRegistration(true).catch(() => undefined);
+                }}
+                testID="register-skip-btn"
+              />
+            </View>
+          </View>
+        )}
       </View>
 
       <View style={styles.footerRow}>
@@ -268,6 +445,21 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
           <Text style={styles.footerLink}> Sign in</Text>
         </TouchableOpacity>
       </View>
+
+      <SquareAvatarCropModal
+        visible={cropModalVisible}
+        userInitials={userInitials}
+        userAvatarColor={avatarColor}
+        deferredLocalMode
+        onClose={() => setCropModalVisible(false)}
+        onConfirmLocalCropped={(cropped) => {
+          setCroppedAvatar({
+            uri: cropped.uri,
+            fileName: cropped.fileName,
+            mimeType: cropped.mimeType,
+          });
+        }}
+      />
     </ScreenContainer>
   );
 };
@@ -285,6 +477,11 @@ const createStyles = (theme: AppTheme) =>
       alignItems: 'center',
       justifyContent: 'space-between',
       paddingBottom: spacing.gutterMd,
+    },
+    topRightBrand: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
     },
     stepLabel: {
       ...theme.typography.caption,
@@ -345,6 +542,65 @@ const createStyles = (theme: AppTheme) =>
     },
     submitBtn: {
       marginTop: spacing.sm,
+    },
+    profileStepCard: {
+      backgroundColor: theme.colors.backgroundCard,
+      borderRadius: radius.xl,
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
+      padding: spacing.lg,
+      gap: spacing.md,
+      marginBottom: spacing.lg,
+    },
+    avatarSetupRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+    },
+    avatarPreviewWrap: {
+      width: 84,
+      height: 84,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    croppedSquareThumb: {
+      width: 84,
+      height: 84,
+      borderRadius: radius.full,
+      borderWidth: 2,
+      borderColor: theme.colors.accentPrimary,
+    },
+    avatarMetaCol: {
+      flex: 1,
+      gap: spacing.xs,
+    },
+    avatarCardTitle: {
+      ...theme.typography.labelLg,
+      color: theme.colors.textPrimary,
+    },
+    avatarCardHint: {
+      ...theme.typography.caption,
+      color: theme.colors.textSecondary,
+    },
+    avatarBtnRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs + 2,
+      marginTop: spacing.xs,
+    },
+    removeAvatarBtn: {
+      width: 38,
+      height: 38,
+      borderRadius: radius.full,
+      backgroundColor: theme.colors.dangerSoft,
+      borderWidth: 1,
+      borderColor: theme.colors.dangerBorder,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    step2Actions: {
+      gap: spacing.sm,
+      marginTop: spacing.xs,
     },
     footerRow: {
       flexDirection: 'row',

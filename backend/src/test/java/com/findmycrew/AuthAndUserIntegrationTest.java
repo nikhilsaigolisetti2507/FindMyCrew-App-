@@ -2,6 +2,7 @@ package com.findmycrew;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -31,6 +32,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -120,7 +122,7 @@ class AuthAndUserIntegrationTest {
         assertThat(patternCors.getAllowCredentials()).isFalse();
         assertThat(patternCors.getAllowedOriginPatterns()).contains("https://*.devtunnels.ms");
 
-        // Non-existent account returns explicit ACCOUNT_NOT_FOUND
+        // Non-existent account returns uniform 401 INVALID_CREDENTIALS (prevents email enumeration)
         mockMvc.perform(
                 post("/api/auth/login")
                     .contentType(MediaType.APPLICATION_JSON)
@@ -128,8 +130,8 @@ class AuthAndUserIntegrationTest {
                         new LoginRequest("missing.user@findmycrew.app", "crewSecret123")
                     ))
             )
-            .andExpect(status().isNotFound())
-            .andExpect(jsonPath("$.code").value("ACCOUNT_NOT_FOUND"));
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
 
         // Demo login endpoint provisions demo user (BCrypt) and issues real JWT
         MvcResult demoResult = mockMvc.perform(post("/api/auth/demo-login"))
@@ -294,5 +296,124 @@ class AuthAndUserIntegrationTest {
             )
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.accessToken").isNotEmpty());
+    }
+
+    @Test
+    void registerSupportsOptionalBioAndProfileAvatarOrSkip() throws Exception {
+        byte[] minimalPng = new byte[] {
+            (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, (byte) 0xC4, (byte) 0x89,
+            0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
+            (byte) 0xAE, 0x42, 0x60, (byte) 0x82
+        };
+
+        // 1. Register with optional bio
+        RegisterRequest withBio = new RegisterRequest(
+            "Priya Nair",
+            "priya.nair",
+            "priya@findmycrew.app",
+            "crewSecret123",
+            "#789579",
+            null,
+            true,
+            "Weekend hiker and map organizer"
+        );
+
+        MvcResult bioRegRes = mockMvc.perform(
+                post("/api/auth/register")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(withBio))
+            )
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.user.bio").value("Weekend hiker and map organizer"))
+            .andReturn();
+
+        String priyaToken = objectMapper
+            .readTree(bioRegRes.getResponse().getContentAsString())
+            .get("accessToken")
+            .asText();
+
+        // 2. Upload cropped 1:1 avatar and attach to profile
+        MvcResult avatarUploadRes = mockMvc.perform(
+                multipart("/api/media/upload")
+                    .file(new MockMultipartFile("file", "avatar.png", "image/png", minimalPng))
+                    .param("category", "AVATAR")
+                    .header("Authorization", "Bearer " + priyaToken)
+            )
+            .andExpect(status().isCreated())
+            .andReturn();
+        String avatarUrl = objectMapper
+            .readTree(avatarUploadRes.getResponse().getContentAsString())
+            .get("url")
+            .asText();
+
+        mockMvc.perform(
+                put("/api/users/me")
+                    .header("Authorization", "Bearer " + priyaToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(
+                        new UpdateProfileRequest(
+                            "Priya Nair",
+                            "priya.nair",
+                            "Weekend hiker and map organizer",
+                            "#789579",
+                            avatarUrl
+                        )
+                    ))
+            )
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.profileImageUrl").value(avatarUrl))
+            .andExpect(jsonPath("$.bio").value("Weekend hiker and map organizer"));
+
+        mockMvc.perform(
+                get("/api/users/me")
+                    .header("Authorization", "Bearer " + priyaToken)
+            )
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.profileImageUrl").value(avatarUrl))
+            .andExpect(jsonPath("$.bio").value("Weekend hiker and map organizer"));
+
+        // 3. Register skipping photo and bio still succeeds cleanly
+        RegisterRequest skipOptional = new RegisterRequest(
+            "Sam Rivera",
+            "sam.rivera",
+            "sam@findmycrew.app",
+            "crewSecret123",
+            "#2B2D2F",
+            null,
+            true,
+            null
+        );
+
+        mockMvc.perform(
+                post("/api/auth/register")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(skipOptional))
+            )
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.user.fullName").value("Sam Rivera"))
+            .andExpect(jsonPath("$.user.bio").doesNotExist())
+            .andExpect(jsonPath("$.user.profileImageUrl").doesNotExist());
+
+        // 4. Bio exceeding 240 characters rejected cleanly
+        RegisterRequest oversizedBio = new RegisterRequest(
+            "Too Long Bio",
+            "long.bio",
+            "longbio@findmycrew.app",
+            "crewSecret123",
+            "#789579",
+            null,
+            true,
+            "x".repeat(245)
+        );
+
+        mockMvc.perform(
+                post("/api/auth/register")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsString(oversizedBio))
+            )
+            .andExpect(status().isBadRequest());
     }
 }

@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { Ionicons } from '@expo/vector-icons';
 import {
   AppHeader,
   Avatar,
   EmptyState,
+  InviteQrCodeCard,
+  MemberRowsSkeleton,
   MockBanner,
   ScreenContainer,
   SearchInput,
@@ -14,22 +17,12 @@ import {
 import { APP_INFO } from '../../constants';
 import { AppTheme, radius, spacing } from '../../theme';
 import { useTheme } from '../../context/ThemeContext';
-import { RoomInvitationStatus, RootStackParamList, User } from '../../types';
+import { RootStackParamList, User } from '../../types';
 import { useAuth, useCrew, useInviteActions, useToast } from '../../hooks';
 import { getApiErrorBannerTitle } from '../../services';
 import { formatRelativeTime } from '../../utils';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'InviteFriends'>;
-
-const INVITE_TONE: Record<
-  RoomInvitationStatus,
-  'success' | 'warning' | 'danger' | 'neutral'
-> = {
-  ACTIVE: 'success',
-  FULL: 'warning',
-  EXPIRED: 'neutral',
-  REVOKED: 'danger',
-};
 
 export const InviteFriendsScreen: React.FC<Props> = ({ route }) => {
   const { theme } = useTheme();
@@ -41,9 +34,7 @@ export const InviteFriendsScreen: React.FC<Props> = ({ route }) => {
     getRoomInvitations,
     fetchRoomDetails,
     searchInvitableUsers,
-    createInvitation,
     sendInvitation,
-    revokeInvitation,
     isBusy,
   } = useCrew();
   const { copyInviteCode, shareRoomInvite } = useInviteActions();
@@ -53,10 +44,20 @@ export const InviteFriendsScreen: React.FC<Props> = ({ route }) => {
   const [candidates, setCandidates] = useState<User[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
-  const [maxUsesPreset, setMaxUsesPreset] = useState<number | null>(null);
+  const [searchRetryNonce, setSearchRetryNonce] = useState(0);
 
   const room = getRoomById(roomId);
   const roomInvitations = getRoomInvitations(roomId);
+  const activeOpenInvite = useMemo(
+    () =>
+      roomInvitations.find(
+        (inv) =>
+          inv.status === 'ACTIVE' &&
+          inv.invitedUserId == null &&
+          inv.invitationCode === room?.inviteCode
+      ) ?? null,
+    [room?.inviteCode, roomInvitations]
+  );
   const isAdmin =
     Boolean(room) &&
     (room?.currentUserRole === 'ADMIN' || room?.createdByUserId === user?.id);
@@ -92,7 +93,7 @@ export const InviteFriendsScreen: React.FC<Props> = ({ route }) => {
       active = false;
       clearTimeout(timer);
     };
-  }, [query, roomId, searchInvitableUsers]);
+  }, [query, roomId, searchInvitableUsers, searchRetryNonce]);
 
   const invitedUserIds = useMemo(
     () =>
@@ -119,36 +120,6 @@ export const InviteFriendsScreen: React.FC<Props> = ({ route }) => {
 
   const inviteLink = `${APP_INFO.inviteBaseUrl}/${room.inviteCode}`;
 
-  const handleGenerateNewCode = async () => {
-    try {
-      const created = await createInvitation(room.id, {
-        expiresInHours: 72,
-        maxUses: maxUsesPreset,
-        rotateRoomCode: true,
-      });
-      showToast(
-        'New Invitation Code',
-        `Generated ${created.invitationCode}`,
-        'success'
-      );
-    } catch (err) {
-      const title = getApiErrorBannerTitle(err, 'Invite Creation Failed');
-      const msg = err instanceof Error ? err.message : 'Unable to generate code.';
-      showToast(title, msg, 'error');
-    }
-  };
-
-  const handleRevoke = async (invitationId: string, code: string) => {
-    try {
-      await revokeInvitation(room.id, invitationId);
-      showToast('Invitation Revoked', `Code ${code} is no longer valid.`, 'warning');
-    } catch (err) {
-      const title = getApiErrorBannerTitle(err, 'Revoke Failed');
-      const msg = err instanceof Error ? err.message : 'Unable to revoke code.';
-      showToast(title, msg, 'error');
-    }
-  };
-
   const handleSendInvite = async (target: User) => {
     try {
       await sendInvitation(room.id, target);
@@ -171,18 +142,23 @@ export const InviteFriendsScreen: React.FC<Props> = ({ route }) => {
       {!isAdmin ? (
         <MockBanner
           title="Member View"
-          message="You can copy and share this room's active invite link. Only room administrators can generate or revoke invitation codes."
+          message="Copy and share this room's active invite code or QR link to invite trusted friends."
           style={styles.banner}
         />
       ) : null}
 
       {/* Shareable Code & Link Card */}
       <View style={styles.shareCard}>
-        <Text style={styles.shareOverline}>PRIVATE INVITATION LINK</Text>
+        <Text style={styles.shareOverline}>ACTIVE ROOM INVITE</Text>
         <Text style={styles.codeText}>{room.inviteCode}</Text>
         <Text style={styles.linkText} numberOfLines={1}>
           {inviteLink}
         </Text>
+        {activeOpenInvite ? (
+          <Text style={styles.inviteExpiryMeta}>
+            Expires {formatRelativeTime(activeOpenInvite.expiresAt)}
+          </Text>
+        ) : null}
 
         <View style={styles.shareActions}>
           <SecondaryButton
@@ -200,91 +176,21 @@ export const InviteFriendsScreen: React.FC<Props> = ({ route }) => {
           />
         </View>
 
-        {isAdmin ? (
-          <View style={styles.adminControlsBox}>
-            <View style={styles.limitRow}>
-              <Text style={styles.limitLabel}>Max uses for new code:</Text>
-              <View style={styles.limitChips}>
-                {[
-                  { label: 'Unlimited', value: null },
-                  { label: '5 uses', value: 5 },
-                  { label: '1 use', value: 1 },
-                ].map((opt) => {
-                  const selected = maxUsesPreset === opt.value;
-                  return (
-                    <SecondaryButton
-                      key={opt.label}
-                      title={opt.label}
-                      variant={selected ? 'default' : 'outline'}
-                      onPress={() => setMaxUsesPreset(opt.value)}
-                      style={
-                        selected
-                          ? {
-                              ...styles.limitChipBtn,
-                              borderColor: theme.colors.accentPrimary,
-                              backgroundColor: theme.colors.accentSoft,
-                            }
-                          : styles.limitChipBtn
-                      }
-                    />
-                  );
-                })}
-              </View>
-            </View>
-            <SecondaryButton
-              title="Generate New Code"
-              icon="refresh-outline"
-              variant="outline"
-              disabled={isBusy}
-              onPress={handleGenerateNewCode}
-            />
-          </View>
-        ) : null}
-      </View>
-
-      {/* Active & Past Room Invitations */}
-      {roomInvitations.length > 0 ? (
-        <View style={styles.invitationsSection}>
-          <Text style={styles.sectionTitle}>
-            Room Invitations ({roomInvitations.length})
-          </Text>
-          {roomInvitations.map((inv) => (
-            <View key={inv.id} style={styles.inviteItemCard}>
-              <View style={styles.inviteItemTop}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.inviteItemCode}>{inv.invitationCode}</Text>
-                  <Text style={styles.inviteItemMeta}>
-                    Uses: {inv.usageCount}
-                    {inv.maxUses !== null ? ` / ${inv.maxUses}` : ' (Unlimited)'} •
-                    Expires {formatRelativeTime(inv.expiresAt)}
-                  </Text>
-                </View>
-                <StatusBadge label={inv.status} tone={INVITE_TONE[inv.status]} />
-              </View>
-
-              <View style={styles.inviteItemActions}>
-                <SecondaryButton
-                  title="Copy"
-                  icon="copy-outline"
-                  variant="outline"
-                  onPress={() => copyInviteCode(inv.invitationCode, 'Invite code')}
-                  style={styles.smallActionBtn}
-                />
-                {isAdmin && inv.status === 'ACTIVE' ? (
-                  <SecondaryButton
-                    title="Revoke"
-                    icon="close-circle-outline"
-                    variant="danger"
-                    disabled={isBusy}
-                    onPress={() => handleRevoke(inv.id, inv.invitationCode)}
-                    style={styles.smallActionBtn}
-                  />
-                ) : null}
-              </View>
-            </View>
-          ))}
+        <View style={{ marginTop: spacing.md }}>
+          <InviteQrCodeCard
+            roomName={room.name}
+            inviteCode={room.inviteCode}
+            qrPayload={`findmycrew://join/${room.inviteCode}`}
+            size={152}
+            compact
+            onCopyCode={() => copyInviteCode(room.inviteCode, 'Invite code')}
+            onCopyQrLink={() =>
+              copyInviteCode(`findmycrew://join/${room.inviteCode}`, 'QR invite link')
+            }
+            onShare={() => shareRoomInvite(room.name, room.inviteCode)}
+          />
         </View>
-      ) : null}
+      </View>
 
       {/* Search Friends (Admin sends direct invites) */}
       {isAdmin ? (
@@ -298,18 +204,25 @@ export const InviteFriendsScreen: React.FC<Props> = ({ route }) => {
           />
 
           {searchError ? (
-            <MockBanner
-              tone="warning"
-              title="Search Unavailable"
-              message={searchError}
-              style={styles.banner}
-            />
+            <View style={{ gap: spacing.sm, marginBottom: spacing.sm }}>
+              <MockBanner
+                tone="warning"
+                title="Search Unavailable"
+                message={searchError}
+              />
+              <SecondaryButton
+                title="Retry Search"
+                icon="refresh-outline"
+                variant="outline"
+                onPress={() => setSearchRetryNonce((n) => n + 1)}
+                testID="invite-search-retry-btn"
+                style={styles.smallActionBtn}
+              />
+            </View>
           ) : null}
 
           {isSearching ? (
-            <View style={{ paddingVertical: spacing.lg, alignItems: 'center' }}>
-              <ActivityIndicator size="small" color={theme.colors.accentSecondary} />
-            </View>
+            <MemberRowsSkeleton count={3} testID="invite-search-skeleton" />
           ) : candidates.length === 0 ? (
             <EmptyState
               icon="people-outline"
@@ -385,69 +298,17 @@ const createStyles = (theme: AppTheme) =>
       color: theme.colors.textSecondary,
       fontSize: 12,
       marginTop: 4,
+      marginBottom: spacing.xs,
+    },
+    inviteExpiryMeta: {
+      color: theme.colors.textMuted,
+      fontSize: 11.5,
+      fontWeight: '600',
       marginBottom: spacing.md,
     },
     shareActions: {
       flexDirection: 'row',
       gap: spacing.sm + 2,
-    },
-    adminControlsBox: {
-      marginTop: spacing.md,
-      paddingTop: spacing.md,
-      borderTopWidth: 1,
-      borderTopColor: theme.colors.borderSubtle,
-      gap: spacing.sm + 2,
-    },
-    limitRow: {
-      gap: spacing.xs + 2,
-    },
-    limitLabel: {
-      color: theme.colors.textSecondary,
-      fontSize: 12,
-      fontWeight: '600',
-    },
-    limitChips: {
-      flexDirection: 'row',
-      gap: spacing.sm,
-      flexWrap: 'wrap',
-    },
-    limitChipBtn: {
-      minHeight: 34,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-    },
-    invitationsSection: {
-      marginBottom: spacing.lg,
-    },
-    inviteItemCard: {
-      backgroundColor: theme.colors.backgroundCard,
-      borderRadius: radius.md,
-      borderWidth: 1,
-      borderColor: theme.colors.borderSubtle,
-      padding: spacing.md,
-      marginBottom: spacing.sm + 2,
-      gap: spacing.sm,
-    },
-    inviteItemTop: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: spacing.sm,
-    },
-    inviteItemCode: {
-      color: theme.colors.textPrimary,
-      fontSize: 16,
-      fontWeight: '800',
-      letterSpacing: 1.2,
-    },
-    inviteItemMeta: {
-      color: theme.colors.textSecondary,
-      fontSize: 12,
-      marginTop: 2,
-    },
-    inviteItemActions: {
-      flexDirection: 'row',
-      gap: spacing.sm,
     },
     smallActionBtn: {
       minHeight: 36,

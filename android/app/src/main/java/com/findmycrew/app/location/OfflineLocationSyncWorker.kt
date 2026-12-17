@@ -28,7 +28,7 @@ class OfflineLocationSyncWorker(
 
         val outcome = OfflineLocationSyncHelper.syncBatchSynchronously(applicationContext)
         return when {
-            outcome.authRejected -> Result.success()
+            outcome.authRejected -> Result.failure()
             outcome.retryableFailure && outcome.remainingCount > 0 -> Result.retry()
             else -> Result.success()
         }

@@ -3,7 +3,6 @@ package com.findmycrew.app.location
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
 import android.provider.Settings
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
@@ -134,15 +133,23 @@ class FindMyCrewLocationModule(reactContext: ReactApplicationContext) :
             try {
                 val ctx = reactApplicationContext
                 val db = OfflineLocationDatabaseHelper.getInstance(ctx)
+                val battery = BatteryOptimizationInspector.inspect(ctx)
+                val serviceAlive = BatteryOptimizationInspector.isForegroundLocationServiceAlive(ctx)
                 val map = Arguments.createMap().apply {
                     putBoolean("supported", true)
                     putBoolean("sharingEnabled", SyncConfigPreferences.isSharingEnabled(ctx))
-                    putBoolean("serviceRunning", SyncConfigPreferences.isServiceRunning(ctx))
+                    putBoolean("serviceRunning", serviceAlive)
                     putBoolean("online", OfflineLocationSyncHelper.isNetworkAvailable(ctx))
                     putInt("pendingQueueCount", db.getPendingCount())
                     putDouble("lastFixAt", SyncConfigPreferences.getLastFixAt(ctx).toDouble())
                     putDouble("lastSyncAt", SyncConfigPreferences.getLastSyncAt(ctx).toDouble())
-                    putBoolean("batteryOptimizationIgnored", isIgnoringBatteryOptimizations(ctx))
+                    putBoolean("batteryOptimizationIgnored", battery.batteryOptimizationIgnored)
+                    putBoolean("backgroundRestricted", battery.backgroundRestricted)
+                    putBoolean("powerSaveMode", battery.powerSaveMode)
+                    putInt("appStandbyBucket", battery.appStandbyBucket)
+                    putString("batteryMode", battery.mode.name)
+                    putBoolean("oemAggressiveBatteryManagement", battery.oemAggressiveBatteryManagement)
+                    putString("manufacturer", battery.manufacturer)
                 }
                 promise.resolve(map)
             } catch (e: Exception) {
@@ -222,26 +229,25 @@ class FindMyCrewLocationModule(reactContext: ReactApplicationContext) :
     fun openBatteryOptimizationSettings(promise: Promise) {
         try {
             val ctx = reactApplicationContext
-            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            } else {
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.fromParts("package", ctx.packageName, null)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
+            // Open FindMyCrew's own App Details screen directly (1 tap to App battery usage ->
+            // Allow background usage / Optimized / Unrestricted across ColorOS, OneUI, MIUI, Pixel).
+            val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", ctx.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            ctx.startActivity(intent)
+            ctx.startActivity(appDetailsIntent)
             promise.resolve(true)
         } catch (e: Exception) {
             try {
-                val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.fromParts("package", reactApplicationContext.packageName, null)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val optIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    reactApplicationContext.startActivity(optIntent)
+                    promise.resolve(true)
+                } else {
+                    promise.resolve(false)
                 }
-                reactApplicationContext.startActivity(fallback)
-                promise.resolve(true)
             } catch (inner: Exception) {
                 promise.resolve(false)
             }
@@ -258,10 +264,9 @@ class FindMyCrewLocationModule(reactContext: ReactApplicationContext) :
         // Required for NativeEventEmitter compatibility
     }
 
+    @Suppress("unused")
     private fun isIgnoringBatteryOptimizations(ctx: android.content.Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
-        val pm = ctx.getSystemService(android.content.Context.POWER_SERVICE) as? PowerManager ?: return false
-        return pm.isIgnoringBatteryOptimizations(ctx.packageName)
+        return BatteryOptimizationInspector.inspect(ctx).batteryOptimizationIgnored
     }
 
     companion object {

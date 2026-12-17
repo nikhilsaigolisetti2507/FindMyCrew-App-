@@ -4,10 +4,138 @@ import * as TaskManager from 'expo-task-manager';
 import * as SecureStore from 'expo-secure-store';
 import NetInfo from '@react-native-community/netinfo';
 import {
+  AndroidBackgroundBatteryMode,
   BatchSyncFlushResult,
   DeviceLocation,
   NativeBackgroundSyncStatus,
 } from '../../types/location';
+
+export type BackgroundWarningKind =
+  | 'NONE'
+  | 'UNAVAILABLE'
+  | 'PERMISSION_NEEDED'
+  | 'BATTERY_RESTRICTED'
+  | 'BATTERY_ADVISORY'
+  | 'SERVICE_PAUSED';
+
+export interface BackgroundWarningEvaluation {
+  kind: BackgroundWarningKind;
+  title?: string;
+  message?: string;
+  primaryLabel?: string;
+  secondaryLabel?: string;
+  actionType?: 'LOCATION_SETTINGS' | 'BATTERY_SETTINGS' | 'RETRY_SERVICE';
+  isBlockingWarning: boolean;
+}
+
+/**
+ * Classifies whether a device genuinely restricts background tracking or allows it
+ * (e.g., Android Settings -> App battery usage -> Allow background usage = ON / Optimized).
+ * Never labels Optimized mode as "Restricted" solely because isIgnoringBatteryOptimizations() is false.
+ */
+export function resolveBackgroundWarningState(params: {
+  platform: 'android' | 'ios' | 'web';
+  backgroundTrackingEnabled: boolean;
+  isSharingEnabled: boolean;
+  foregroundGranted: boolean;
+  preciseLocationEnabled: boolean;
+  backgroundGranted: boolean;
+  networkConnected: boolean;
+  status: NativeBackgroundSyncStatus | null;
+}): BackgroundWarningEvaluation {
+  const {
+    platform,
+    backgroundTrackingEnabled,
+    isSharingEnabled,
+    foregroundGranted,
+    preciseLocationEnabled,
+    backgroundGranted,
+    networkConnected,
+    status,
+  } = params;
+
+  if (!backgroundTrackingEnabled) {
+    return { kind: 'NONE', isBlockingWarning: false };
+  }
+
+  if (!isSharingEnabled || !foregroundGranted || !preciseLocationEnabled || !networkConnected || !status) {
+    return { kind: 'NONE', isBlockingWarning: false };
+  }
+
+  if (status.supported === false) {
+    return {
+      kind: 'UNAVAILABLE',
+      title: 'Background Tracking Unavailable',
+      message:
+        status.browserLimitationNotice ||
+        'Background location tracking is not supported in this runtime environment.',
+      isBlockingWarning: true,
+    };
+  }
+
+  if (!backgroundGranted) {
+    return {
+      kind: 'PERMISSION_NEEDED',
+      title: 'Allow Background Location',
+      message:
+        'Grant "Allow all the time" location access so live GPS updates continue when FindMyCrew is minimized or removed from Recents.',
+      primaryLabel: 'Open Location Settings',
+      actionType: 'LOCATION_SETTINGS',
+      isBlockingWarning: true,
+    };
+  }
+
+  if (platform === 'android') {
+    const standbyRestricted =
+      typeof status.appStandbyBucket === 'number' && status.appStandbyBucket >= 45;
+    const hardRestricted =
+      status.backgroundRestricted === true ||
+      standbyRestricted ||
+      status.batteryMode === 'RESTRICTED';
+
+    if (hardRestricted) {
+      return {
+        kind: 'BATTERY_RESTRICTED',
+        title: 'Background Usage Restricted',
+        message:
+          'Android "Allow background usage" appears turned off or restricted for FindMyCrew, which can pause live tracking when the screen is off. Enable "Allow background usage" in App Battery settings.',
+        primaryLabel: 'Open App Battery Settings',
+        actionType: 'BATTERY_SETTINGS',
+        isBlockingWarning: true,
+      };
+    }
+
+    if (!status.serviceRunning) {
+      return {
+        kind: 'SERVICE_PAUSED',
+        title: 'Background Service Paused',
+        message:
+          'FindMyCrew background tracking service is not running right now. Retry starting the service or inspect App Battery usage settings.',
+        primaryLabel: 'Retry Service',
+        secondaryLabel: 'App Settings',
+        actionType: 'RETRY_SERVICE',
+        isBlockingWarning: true,
+      };
+    }
+
+    if (status.powerSaveMode === true && !status.batteryOptimizationIgnored) {
+      return {
+        kind: 'BATTERY_ADVISORY',
+        title: 'Battery Saver Advisory',
+        message:
+          'Device Battery Saver is ON. FindMyCrew foreground tracking remains active, though Android may reduce background GPS frequency when the screen is off.',
+        primaryLabel: 'App Battery Settings',
+        secondaryLabel: 'Dismiss',
+        actionType: 'BATTERY_SETTINGS',
+        isBlockingWarning: false,
+      };
+    }
+  }
+
+  // State A: Background permission enabled, Allow background usage = ON (Optimized or Unrestricted),
+  // and ForegroundService running cleanly -> no false restriction warning!
+  return { kind: 'NONE', isBlockingWarning: false };
+}
 import { tokenStorage } from '../storage/tokenStorage';
 import { locationApiService } from '../api/locationApi';
 import { BROWSER_BACKGROUND_LIMITATION_NOTICE } from './locationTypes';
@@ -39,6 +167,12 @@ interface AndroidNativeLocationModuleShape {
     lastFixAt: number;
     lastSyncAt: number;
     batteryOptimizationIgnored: boolean;
+    backgroundRestricted?: boolean;
+    powerSaveMode?: boolean;
+    appStandbyBucket?: number;
+    batteryMode?: AndroidBackgroundBatteryMode;
+    oemAggressiveBatteryManagement?: boolean;
+    manufacturer?: string;
   }>;
   flushOfflineQueueNow: () => Promise<{
     syncedCount: number;
@@ -414,6 +548,17 @@ export const backgroundLocationCoordinator = {
             nativeStatus.lastSyncAt > 0 ? nativeStatus.lastSyncAt : null,
           batteryOptimizationIgnored:
             nativeStatus.batteryOptimizationIgnored,
+          backgroundRestricted: Boolean(nativeStatus.backgroundRestricted),
+          powerSaveMode: Boolean(nativeStatus.powerSaveMode),
+          appStandbyBucket:
+            typeof nativeStatus.appStandbyBucket === 'number'
+              ? nativeStatus.appStandbyBucket
+              : -1,
+          batteryMode: nativeStatus.batteryMode,
+          oemAggressiveBatteryManagement: Boolean(
+            nativeStatus.oemAggressiveBatteryManagement
+          ),
+          manufacturer: nativeStatus.manufacturer ?? null,
           browserLimitationNotice: null,
         };
       } catch {
@@ -455,6 +600,10 @@ export const backgroundLocationCoordinator = {
       syncedCount?: number;
       remainingCount?: number;
     }) => void;
+    onNativeSessionReplaced?: (payload: {
+      code?: string;
+      message?: string;
+    }) => void;
   }): () => void {
     if (Platform.OS !== 'android' || !nativeAndroidModule) {
       return () => undefined;
@@ -471,10 +620,15 @@ export const backgroundLocationCoordinator = {
       'FindMyCrewNativeQueueSynced',
       (payload) => handlers.onNativeQueueSynced?.(payload ?? {})
     );
+    const sessionSub = emitter.addListener(
+      'FindMyCrewNativeSessionReplaced',
+      (payload) => handlers.onNativeSessionReplaced?.(payload ?? {})
+    );
 
     return () => {
       stopSub.remove();
       syncSub.remove();
+      sessionSub.remove();
     };
   },
 };

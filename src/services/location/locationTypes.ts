@@ -43,7 +43,7 @@ export const REFINE_TRIGGER_ACCURACY_METERS = 35;
 /** Fresh location maximum cache age (30 seconds) and timeout defaults */
 export const FRESH_LOCATION_MAX_AGE_MS = 30000;
 export const DEFAULT_LOCATION_TIMEOUT_MS = 20000;
-export const DEFAULT_REFINEMENT_WINDOW_MS = 3500;
+export const DEFAULT_REFINEMENT_WINDOW_MS = 2800;
 
 export class LocationServiceError extends Error {
   readonly code: LocationErrorCode;

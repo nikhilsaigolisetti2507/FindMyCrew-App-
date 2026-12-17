@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   RefreshControl,
   StyleSheet,
   Text,
@@ -16,6 +15,7 @@ import {
   EmptyState,
   MockBanner,
   PrimaryButton,
+  RoomsListSkeleton,
   ScreenContainer,
   SearchInput,
   SecondaryButton,
@@ -23,10 +23,9 @@ import {
 } from '../../components';
 import { AppTheme, radius, spacing } from '../../theme';
 import { useTheme } from '../../context/ThemeContext';
-import { MainTabParamList, RootStackParamList } from '../../types';
+import { EMPTY_USER_PROFILE, MainTabParamList, RootStackParamList } from '../../types';
 import { useAuth, useCrew, useToast } from '../../hooks';
 import { getApiErrorBannerTitle } from '../../services';
-import { MOCK_CURRENT_USER } from '../../mock';
 import { formatRelativeTime } from '../../utils';
 
 type RoomsNavProp = CompositeNavigationProp<
@@ -51,7 +50,7 @@ export const RoomsListScreen: React.FC = () => {
   const { showToast } = useToast();
 
   const [query, setQuery] = useState('');
-  const activeUser = user ?? MOCK_CURRENT_USER;
+  const activeUser = user ?? EMPTY_USER_PROFILE;
 
   const pendingInvites = useMemo(
     () => invitations.filter((inv) => inv.status === 'ACTIVE'),
@@ -207,10 +206,7 @@ export const RoomsListScreen: React.FC = () => {
         ) : null}
 
         {isLoadingRooms && rooms.length === 0 ? (
-          <View style={styles.loadingState}>
-            <ActivityIndicator size="small" color={theme.colors.accentPrimary} />
-            <Text style={styles.subtitle}>Loading your crew rooms...</Text>
-          </View>
+          <RoomsListSkeleton />
         ) : filteredRooms.length === 0 ? (
           <EmptyState
             icon="albums-outline"

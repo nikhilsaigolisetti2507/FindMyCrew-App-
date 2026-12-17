@@ -1,5 +1,6 @@
 package com.findmycrew.websocket;
 
+import com.findmycrew.repository.UserRepository;
 import com.findmycrew.security.CustomUserDetailsService;
 import com.findmycrew.security.JwtService;
 import com.findmycrew.security.TokenSessionService;
@@ -39,8 +40,11 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     private static final Pattern ROOM_TOPIC_PATTERN = Pattern.compile(
         "^/topic/rooms/([0-9a-fA-F-]{36})/(locations|chat)$"
     );
+    private static final Pattern USER_SESSION_TOPIC_PATTERN = Pattern.compile(
+        "^/topic/users/([0-9a-fA-F-]{36})/(session|notifications)$"
+    );
     private static final Pattern ROOM_APP_PATTERN = Pattern.compile(
-        "^/app/rooms/([0-9a-fA-F-]{36})/(location/(update|start|stop)|chat/(send|read))$"
+        "^/app/rooms/([0-9a-fA-F-]{36})/(location/(update|start|stop)|chat/(send|read|delivered))$"
     );
 
     private final JwtService jwtService;
@@ -48,19 +52,22 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     private final RoomService roomService;
     private final WebSocketSessionRegistry sessionRegistry;
     private final TokenSessionService tokenSessionService;
+    private final UserRepository userRepository;
 
     public StompAuthChannelInterceptor(
         JwtService jwtService,
         CustomUserDetailsService userDetailsService,
         RoomService roomService,
         WebSocketSessionRegistry sessionRegistry,
-        TokenSessionService tokenSessionService
+        TokenSessionService tokenSessionService,
+        UserRepository userRepository
     ) {
         this.jwtService = jwtService;
         this.userDetailsService = userDetailsService;
         this.roomService = roomService;
         this.sessionRegistry = sessionRegistry;
         this.tokenSessionService = tokenSessionService;
+        this.userRepository = userRepository;
     }
 
     @Override
@@ -100,10 +107,21 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
             Claims claims = jwtService.parseClaims(token);
             String jti = jwtService.extractJti(claims);
             if (jti != null && tokenSessionService.isAccessTokenRevoked(jti)) {
-                throw new AccessDeniedException("Authentication token was revoked. Please sign in again.");
+                throw new AccessDeniedException("TOKEN_REVOKED: Authentication token was revoked. Please sign in again.");
             }
             UUID userId = UUID.fromString(claims.getSubject());
             UserPrincipal principal = userDetailsService.loadUserById(userId);
+            String activeSessionId = principal.getActiveSessionId();
+            if (activeSessionId == null || activeSessionId.isBlank()) {
+                throw new AccessDeniedException("TOKEN_REVOKED: Your session was signed out or revoked. Please sign in again.");
+            }
+            String tokenSessionId = jwtService.extractSessionId(claims);
+            if (tokenSessionId == null || !activeSessionId.equals(tokenSessionId)) {
+                throw new AccessDeniedException("SESSION_REPLACED: Your account was logged in on another device. You have been logged out.");
+            }
+            if (accessor.getSessionId() != null) {
+                sessionRegistry.registerSessionWithTokenSid(accessor.getSessionId(), userId, tokenSessionId);
+            }
             UsernamePasswordAuthenticationToken auth =
                 new UsernamePasswordAuthenticationToken(
                     principal,
@@ -114,6 +132,8 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
             log.debug("Authenticated STOMP CONNECT sessionId={} userId={}", accessor.getSessionId(), userId);
         } catch (ExpiredJwtException ex) {
             throw new AccessDeniedException("TOKEN_EXPIRED: WebSocket authentication token has expired.");
+        } catch (AccessDeniedException ex) {
+            throw ex;
         } catch (JwtException | IllegalArgumentException | UsernameNotFoundException ex) {
             throw new AccessDeniedException("INVALID_TOKEN: Invalid WebSocket authentication token.");
         }
@@ -121,12 +141,22 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
     private void handleSubscribe(StompHeaderAccessor accessor) {
         UserPrincipal principal = requirePrincipal(accessor.getUser());
+        assertSessionStillActive(accessor.getSessionId(), principal);
         String destination = accessor.getDestination();
         if (destination == null || destination.isBlank()) {
             throw new AccessDeniedException("Subscription destination is required.");
         }
 
         if ("/user/queue/errors".equals(destination)) {
+            return;
+        }
+
+        Matcher userSessionMatcher = USER_SESSION_TOPIC_PATTERN.matcher(destination);
+        if (userSessionMatcher.matches()) {
+            UUID targetUserId = parseRoomUuid(userSessionMatcher.group(1));
+            if (!targetUserId.equals(principal.getId())) {
+                throw new AccessDeniedException("Unauthorized subscription destination.");
+            }
             return;
         }
 
@@ -149,6 +179,7 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
 
     private void handleSend(StompHeaderAccessor accessor) {
         UserPrincipal principal = requirePrincipal(accessor.getUser());
+        assertSessionStillActive(accessor.getSessionId(), principal);
         String destination = accessor.getDestination();
         if (destination == null || !destination.startsWith("/app/")) {
             throw new AccessDeniedException(
@@ -165,6 +196,28 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
         }
 
         throw new AccessDeniedException("Unsupported WebSocket application destination.");
+    }
+
+    private void assertSessionStillActive(String stompSessionId, UserPrincipal principal) {
+        if (sessionRegistry.isStompSessionEvicted(stompSessionId)) {
+            throw new AccessDeniedException(
+                "SESSION_REPLACED: Your account was logged in on another device. You have been logged out."
+            );
+        }
+        String activeSessionId = userRepository.findActiveSessionIdById(principal.getId()).orElse(null);
+        if (activeSessionId == null || activeSessionId.isBlank()) {
+            sessionRegistry.evictStompSession(stompSessionId);
+            throw new AccessDeniedException(
+                "TOKEN_REVOKED: Your session has been signed out or revoked. Please sign in again."
+            );
+        }
+        String boundSid = sessionRegistry.getTokenSid(stompSessionId);
+        if (boundSid != null && !activeSessionId.equals(boundSid)) {
+            sessionRegistry.evictStompSession(stompSessionId);
+            throw new AccessDeniedException(
+                "SESSION_REPLACED: Your account was logged in on another device. You have been logged out."
+            );
+        }
     }
 
     private UserPrincipal requirePrincipal(Principal rawPrincipal) {

@@ -19,6 +19,7 @@ import { Location, RoomMember } from '../../types';
 import { AppTheme, radius, spacing } from '../../theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Avatar } from '../common/Avatar';
+import { MemberRowsSkeleton } from '../common/Skeleton';
 import { StatusBadge } from '../common/StatusBadge';
 import {
   formatAccuracyMeters,
@@ -48,6 +49,7 @@ interface MapMemberSheetProps {
   currentUserDeviceLocation?: Location;
   isSelfSharing?: boolean;
   isLoadingLocation?: boolean;
+  isLoadingMembers?: boolean;
   selectedUserId: string | null;
   currentUserId: string;
   isExpanded: boolean;
@@ -146,6 +148,7 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
   currentUserDeviceLocation,
   isSelfSharing = false,
   isLoadingLocation = false,
+  isLoadingMembers = false,
   selectedUserId,
   currentUserId,
   isExpanded,
@@ -284,6 +287,32 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
     const distanceLabel = showDistance
       ? computeDistanceAwayLabel(currentUserDeviceLocation, loc)
       : null;
+    const rawDistMeters =
+      showDistance && currentUserDeviceLocation
+        ? (() => {
+            const toRad = (deg: number) => (deg * Math.PI) / 180;
+            const dLat = toRad(loc.latitude - currentUserDeviceLocation.latitude);
+            const dLon = toRad(loc.longitude - currentUserDeviceLocation.longitude);
+            const a =
+              Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+              Math.cos(toRad(currentUserDeviceLocation.latitude)) *
+                Math.cos(toRad(loc.latitude)) *
+                Math.sin(dLon / 2) *
+                Math.sin(dLon / 2);
+            return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+          })()
+        : null;
+    const selfAcc = currentUserDeviceLocation?.accuracyMeters ?? null;
+    const peerAcc = loc.accuracyMeters ?? null;
+    const combinedUncertainty =
+      (typeof selfAcc === 'number' ? selfAcc : 0) +
+      (typeof peerAcc === 'number' ? peerAcc : 0);
+    const withinCombinedUncertainty =
+      rawDistMeters !== null &&
+      Number.isFinite(rawDistMeters) &&
+      rawDistMeters > 2 &&
+      combinedUncertainty > 0 &&
+      rawDistMeters <= combinedUncertainty;
     return (
       <View style={styles.telemetryRow}>
         {distanceLabel ? (
@@ -291,6 +320,15 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
             <Ionicons name="navigate-outline" size={12} color={theme.colors.accentSecondary} />
             <Text style={[styles.telemetryText, { color: theme.colors.accentSecondary }]}>
               {distanceLabel}
+            </Text>
+          </View>
+        ) : null}
+        {withinCombinedUncertainty ? (
+          <View style={styles.telemetryPill} testID="map-gps-overlap-uncertainty-note">
+            <Ionicons name="information-circle-outline" size={12} color={theme.colors.warning} />
+            <Text style={styles.telemetryText}>
+              Within combined GPS uncertainty (±{Math.round(selfAcc ?? 0)}m / ±
+              {Math.round(peerAcc ?? 0)}m) — may be together
             </Text>
           </View>
         ) : null}
@@ -528,7 +566,9 @@ export const MapMemberSheet: React.FC<MapMemberSheetProps> = ({
             </View>
           ) : null}
 
-          {members.length > 0 ? (
+          {isLoadingMembers && members.length === 0 ? (
+            <MemberRowsSkeleton count={3} testID="map-member-sheet-skeleton" />
+          ) : members.length > 0 ? (
             <ScrollView
               nestedScrollEnabled
               showsVerticalScrollIndicator={false}
@@ -658,13 +698,11 @@ const createStyles = (theme: AppTheme) =>
   StyleSheet.create({
     sheet: {
       backgroundColor: theme.colors.backgroundSecondary,
-      borderTopLeftRadius: radius.xl,
-      borderTopRightRadius: radius.xl,
+      borderRadius: radius.xl,
       borderWidth: 1,
-      borderBottomWidth: 0,
       borderColor: theme.colors.borderSubtle,
       paddingHorizontal: spacing.md,
-      paddingBottom: spacing.sm + 4,
+      paddingBottom: spacing.sm + 2,
       paddingTop: spacing.xs + 4,
     },
     handleArea: {

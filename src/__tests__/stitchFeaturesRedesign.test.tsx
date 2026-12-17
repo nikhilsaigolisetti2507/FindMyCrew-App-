@@ -1,6 +1,7 @@
 import React from 'react';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import * as ImagePicker from 'expo-image-picker';
 import {
   AuthProvider,
   ChatProvider,
@@ -21,6 +22,7 @@ import { restAuthApiService } from '../services/api/restAuthClient';
 import { roomApiService } from '../services/api/roomApi';
 import { invitationApiService } from '../services/api/invitationApi';
 import { chatApiService } from '../services/api/chatApi';
+import { mediaApiService } from '../services/api/mediaApi';
 import { notificationApiService } from '../services/api/notificationApi';
 import { tokenStorage } from '../services/storage/tokenStorage';
 import { Location, NotificationItem, Room, RoomActivityEvent, RoomMember } from '../types';
@@ -427,6 +429,10 @@ describe('Stitch UI/UX Redesign & Extended Backend Features', () => {
       view.getByPlaceholderText('At least 6 characters'),
       'NewSecret123!'
     );
+    await fireEvent.changeText(
+      view.getByTestId('forgot-confirm-password-input'),
+      'NewSecret123!'
+    );
     await fireEvent.press(view.getByTestId('forgot-complete-reset-btn'));
 
     await waitFor(() => {
@@ -549,34 +555,64 @@ describe('Stitch UI/UX Redesign & Extended Backend Features', () => {
     await fireEvent.press(view.getByLabelText('View pin Summit Lookout on map'));
     expect(mockNavigate).toHaveBeenCalledWith('MainTabs', {
       screen: 'MapTab',
-      params: {
+      params: expect.objectContaining({
         roomId: 'room-tahoe',
+        targetMessageType: 'LOCATION_PIN',
         targetLatitude: 39.0968,
         targetLongitude: -120.0324,
         targetLabel: 'Summit Lookout',
-      },
+      }),
     });
 
-    // Send IMAGE message via modal
+    // Send IMAGE message via Take Photo / Choose from Gallery modal & backend upload
+    const uploadSpy = jest
+      .spyOn(mediaApiService, 'uploadImage')
+      .mockResolvedValueOnce({
+        id: 'media-1',
+        url: '/api/media/media-1',
+        contentType: 'image/jpeg',
+        sizeBytes: 1024,
+        fileName: 'lake.jpg',
+      });
+    (ImagePicker.launchImageLibraryAsync as jest.Mock).mockResolvedValueOnce({
+      canceled: false,
+      assets: [{ uri: 'file:///tmp/lake.jpg', fileName: 'lake.jpg', mimeType: 'image/jpeg' }],
+    });
+
     await fireEvent.press(view.getByTestId('chat-attach-photo-btn'));
+    await waitFor(() => {
+      expect(view.getByTestId('chat-photo-camera-btn')).toBeTruthy();
+      expect(view.getByTestId('chat-photo-gallery-btn')).toBeTruthy();
+    });
+    await fireEvent.press(view.getByTestId('chat-photo-gallery-btn'));
+    await waitFor(() => {
+      expect(view.getByTestId('chat-photo-preview-img')).toBeTruthy();
+    });
     await fireEvent.changeText(
-      view.getByPlaceholderText('https://...'),
-      'https://example.com/lake.jpg'
+      view.getByTestId('chat-photo-caption-input'),
+      'Emerald lake'
     );
     await fireEvent.press(view.getByTestId('chat-confirm-photo-btn'));
 
     await waitFor(() => {
+      expect(uploadSpy).toHaveBeenCalled();
       expect(chatApiService.sendMessage).toHaveBeenCalledWith(
         'room-tahoe',
         expect.objectContaining({
           messageType: 'IMAGE',
-          mediaUrl: 'https://example.com/lake.jpg',
+          mediaUrl: '/api/media/media-1',
+          content: 'Emerald lake',
         })
       );
     });
+    uploadSpy.mockRestore();
 
-    // Send LOCATION_PIN message via modal
+    // Send LOCATION_PIN message via Location / Destination Picker modal (GPS Pin tab)
     await fireEvent.press(view.getByTestId('chat-share-pin-btn'));
+    await waitFor(() => {
+      expect(view.getByTestId('destination-tab-gps')).toBeTruthy();
+    });
+    await fireEvent.press(view.getByTestId('destination-tab-gps'));
     await fireEvent.changeText(
       view.getByPlaceholderText('e.g., Emerald Bay Trailhead'),
       'Emerald Bay Overlook'
@@ -666,7 +702,7 @@ describe('Stitch UI/UX Redesign & Extended Backend Features', () => {
     });
   });
 
-  it('persists sharingPrecision and navigates from SettingsScreen cleanly', async () => {
+  it('removes approximate/precise radio controls and navigates to in-app ChangePassword from SettingsScreen', async () => {
     const view = await render(
       <Providers>
         <SettingsScreen />
@@ -674,25 +710,16 @@ describe('Stitch UI/UX Redesign & Extended Backend Features', () => {
     );
 
     await waitFor(() => {
-      expect(view.getByTestId('precision-option-approximate')).toBeTruthy();
+      expect(view.getByText('Device GPS & Permissions')).toBeTruthy();
     });
 
-    await fireEvent.press(view.getByTestId('precision-option-approximate'));
-
-    await waitFor(() => {
-      expect(restAuthApiService.updateProfile).toHaveBeenCalledWith(
-        expect.objectContaining({
-          sharingPrecision: 'APPROXIMATE',
-        })
-      );
-    });
+    expect(view.queryByTestId('precision-option-approximate')).toBeNull();
+    expect(view.queryByTestId('precision-option-precise')).toBeNull();
 
     await fireEvent.press(view.getByText('Notification & Request Center'));
     expect(mockNavigate).toHaveBeenCalledWith('Notifications');
 
-    await fireEvent.press(view.getByText('Reset / Change Password'));
-    expect(mockNavigate).toHaveBeenCalledWith('ForgotPassword', {
-      initialEmail: 'maya@findmycrew.app',
-    });
+    await fireEvent.press(view.getByTestId('settings-change-password-btn'));
+    expect(mockNavigate).toHaveBeenCalledWith('ChangePassword');
   });
 });

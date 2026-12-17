@@ -1,5 +1,6 @@
 package com.findmycrew.service;
 
+import com.findmycrew.config.DemoProperties;
 import com.findmycrew.dto.UpdateProfileRequest;
 import com.findmycrew.dto.UserDto;
 import com.findmycrew.exception.ConflictException;
@@ -10,8 +11,13 @@ import com.findmycrew.repository.RoomMemberRepository;
 import com.findmycrew.repository.UserRepository;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,6 +27,24 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final RoomMemberRepository roomMemberRepository;
+    private LocationService locationService;
+    private DemoProperties demoProperties;
+    private Environment environment;
+
+    @Autowired(required = false)
+    public void setLocationService(@Lazy LocationService locationService) {
+        this.locationService = locationService;
+    }
+
+    @Autowired(required = false)
+    public void setDemoProperties(DemoProperties demoProperties) {
+        this.demoProperties = demoProperties;
+    }
+
+    @Autowired(required = false)
+    public void setEnvironment(Environment environment) {
+        this.environment = environment;
+    }
 
     public UserService(
         UserRepository userRepository,
@@ -47,8 +71,33 @@ public class UserService {
 
         return candidates.stream()
             .filter(u -> !excludedIds.contains(u.getId()))
+            .filter(this::isDiscoverableRealAccount)
             .map(UserDto::from)
             .toList();
+    }
+
+    private boolean isDiscoverableRealAccount(User candidate) {
+        String email = candidate.getEmail() != null
+            ? candidate.getEmail().trim().toLowerCase(Locale.ROOT)
+            : "";
+        if (demoProperties != null && !demoProperties.isEnabled()) {
+            String demoEmail = demoProperties.getEmail() != null
+                ? demoProperties.getEmail().trim().toLowerCase(Locale.ROOT)
+                : "";
+            if (!demoEmail.isBlank() && email.equals(demoEmail)) {
+                return false;
+            }
+        }
+        boolean isTestProfile = environment != null
+            && environment.acceptsProfiles(Profiles.of("test"));
+        if (!isTestProfile) {
+            if (email.endsWith("@findmycrew.test")
+                || email.endsWith("@example.com")
+                || (email.startsWith("e2e_") && email.endsWith("@findmycrew.app"))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public UserDto getCurrentUser(UUID userId) {
@@ -87,6 +136,13 @@ public class UserService {
         }
 
         User updated = userRepository.save(user);
+        if (locationService != null) {
+            try {
+                locationService.broadcastProfileUpdated(updated.getId());
+            } catch (Exception ignored) {
+                // Non-fatal: profile update already persisted
+            }
+        }
         return UserDto.from(updated);
     }
 }

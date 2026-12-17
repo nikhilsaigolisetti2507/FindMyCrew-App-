@@ -6,6 +6,7 @@ import {
   CrewProvider,
   LiveSyncProvider,
   LocationProvider,
+  NavigationUiProvider,
   ThemeProvider,
   ToastProvider,
 } from './src/context';
@@ -21,7 +22,9 @@ export default function App() {
               <LocationProvider>
                 <LiveSyncProvider>
                   <ChatProvider>
-                    <RootNavigator />
+                    <NavigationUiProvider>
+                      <RootNavigator />
+                    </NavigationUiProvider>
                   </ChatProvider>
                 </LiveSyncProvider>
               </LocationProvider>

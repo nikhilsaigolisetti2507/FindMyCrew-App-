@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { notificationApiService } from '../api/notificationApi';
 import { NotificationItem } from '../../types';
@@ -12,14 +13,71 @@ export interface PushRegistrationOutcome {
     | 'REGISTERED';
 }
 
+export const ALERT_NOTIFICATION_CHANNEL_ID = 'findmycrew-alerts';
+
 let cachedPushToken: string | null = null;
+let handlerConfigured = false;
+let androidChannelReady = false;
+let activeChatRoomIdForSuppression: string | null = null;
 const notifiedEventKeys = new Set<string>();
+
+export function setActiveChatRoomId(roomId: string | null): void {
+  activeChatRoomIdForSuppression = roomId;
+}
+
+export function getActiveChatRoomId(): string | null {
+  return activeChatRoomIdForSuppression;
+}
+
+export async function ensureNotificationChannelAndHandler(): Promise<void> {
+  if (Platform.OS === 'web') {
+    return;
+  }
+
+  if (!handlerConfigured && typeof Notifications?.setNotificationHandler === 'function') {
+    handlerConfigured = true;
+    try {
+      Notifications.setNotificationHandler({
+        handleNotification: async () => ({
+          shouldShowAlert: true,
+          shouldPlaySound: true,
+          shouldSetBadge: true,
+          shouldShowBanner: true,
+          shouldShowList: true,
+        }),
+      });
+    } catch {
+      // Ignore handler registration error in unsupported environments
+    }
+  }
+
+  if (
+    Platform.OS === 'android' &&
+    !androidChannelReady &&
+    typeof Notifications?.setNotificationChannelAsync === 'function'
+  ) {
+    try {
+      await Notifications.setNotificationChannelAsync(ALERT_NOTIFICATION_CHANNEL_ID, {
+        name: 'FindMyCrew Crew & Chat Alerts',
+        importance: Notifications.AndroidImportance?.HIGH ?? 4,
+        sound: 'default',
+        vibrationPattern: [0, 200, 150, 200],
+        enableVibrate: true,
+        showBadge: true,
+      });
+      androidChannelReady = true;
+    } catch {
+      // Ignore Android channel errors in test runners / web shims
+    }
+  }
+}
 
 export async function requestSmartNotificationPermission(): Promise<boolean> {
   if (Platform.OS === 'web') {
     return false;
   }
   try {
+    await ensureNotificationChannelAndHandler();
     const existing = await Notifications.getPermissionsAsync();
     if (existing.granted) {
       return true;
@@ -39,6 +97,7 @@ export async function registerDevicePushTokenIfPermitted(options?: {
   }
 
   try {
+    await ensureNotificationChannelAndHandler();
     const existing = await Notifications.getPermissionsAsync();
     let granted = Boolean(existing.granted);
     if (!granted && options?.promptIfNeeded) {
@@ -48,11 +107,33 @@ export async function registerDevicePushTokenIfPermitted(options?: {
       return { registered: false, reason: 'PERMISSION_DENIED' };
     }
 
-    const tokenResult = await Notifications.getDevicePushTokenAsync();
-    const rawToken =
-      tokenResult && typeof tokenResult.data === 'string'
-        ? tokenResult.data.trim()
-        : '';
+    let rawToken = '';
+    let provider: 'EXPO_PUSH' | 'FCM' | 'APNS' = Platform.OS === 'ios' ? 'APNS' : 'FCM';
+
+    const easProjectId =
+      (Constants?.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas
+        ?.projectId ??
+      (Constants as { easConfig?: { projectId?: string } } | undefined)?.easConfig?.projectId;
+
+    if (easProjectId && typeof Notifications?.getExpoPushTokenAsync === 'function') {
+      try {
+        const expoToken = await Notifications.getExpoPushTokenAsync({ projectId: easProjectId });
+        if (typeof expoToken?.data === 'string' && expoToken.data.trim()) {
+          rawToken = expoToken.data.trim();
+          provider = 'EXPO_PUSH';
+        }
+      } catch {
+        // Fallback to native device push token below when EAS project token is unavailable
+      }
+    }
+
+    if (!rawToken) {
+      const tokenResult = await Notifications.getDevicePushTokenAsync();
+      rawToken =
+        tokenResult && typeof tokenResult.data === 'string'
+          ? tokenResult.data.trim()
+          : '';
+    }
     if (!rawToken) {
       return { registered: false, reason: 'PROVIDER_NOT_CONFIGURED' };
     }
@@ -61,7 +142,7 @@ export async function registerDevicePushTokenIfPermitted(options?: {
       await notificationApiService.registerPushToken({
         platform: Platform.OS === 'ios' ? 'IOS' : 'ANDROID',
         pushToken: rawToken,
-        provider: Platform.OS === 'ios' ? 'APNS' : 'FCM',
+        provider,
       });
       cachedPushToken = rawToken;
     }
@@ -86,7 +167,10 @@ export async function unregisterDevicePushToken(): Promise<void> {
  * Never includes latitude or longitude values in the notification body.
  */
 export async function presentPrivacySafeLocalNotification(
-  item: Pick<NotificationItem, 'id' | 'title' | 'message'>
+  item: Pick<NotificationItem, 'id' | 'title' | 'message'> & {
+    relatedRoomId?: string | null;
+    eventType?: string;
+  }
 ): Promise<void> {
   if (Platform.OS === 'web' || notifiedEventKeys.has(item.id)) {
     return;
@@ -98,12 +182,21 @@ export async function presentPrivacySafeLocalNotification(
   }
 
   try {
+    await ensureNotificationChannelAndHandler();
     const perm = await Notifications.getPermissionsAsync();
     if (!perm.granted) return;
     await Notifications.scheduleNotificationAsync({
       content: {
         title: item.title,
         body: item.message,
+        sound: 'default',
+        data: {
+          roomId: item.relatedRoomId ?? undefined,
+          eventType: item.eventType ?? undefined,
+        },
+        ...(Platform.OS === 'android'
+          ? { channelId: ALERT_NOTIFICATION_CHANNEL_ID }
+          : {}),
       },
       trigger: null,
     });
@@ -117,4 +210,6 @@ export const smartNotificationService = {
   registerDevicePushTokenIfPermitted,
   unregisterDevicePushToken,
   presentPrivacySafeLocalNotification,
+  setActiveChatRoomId,
+  getActiveChatRoomId,
 };

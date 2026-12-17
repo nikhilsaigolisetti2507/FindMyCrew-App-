@@ -125,7 +125,11 @@ public class RateLimitingFilter extends OncePerRequestFilter {
         if (path.startsWith("/api/auth/") && !path.equals("/api/auth/logout")) {
             return new LimitRule("auth", securityProperties.getAuthRequestsPerMinute());
         }
+        if (path.equals("/api/users/me/change-password") || path.startsWith("/api/users/me/email-change/")) {
+            return new LimitRule("auth", securityProperties.getAuthRequestsPerMinute());
+        }
         if (path.equals("/api/rooms/join-by-code")
+            || path.equals("/api/rooms/join-by-qr")
             || (path.startsWith("/api/rooms/") && path.contains("/invitations"))
             || (path.startsWith("/api/rooms/") && path.endsWith("/invite-code/regenerate"))) {
             return new LimitRule("invite", securityProperties.getInviteRequestsPerMinute());

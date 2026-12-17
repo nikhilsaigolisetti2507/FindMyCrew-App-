@@ -51,6 +51,11 @@ export const MemberCard: React.FC<MemberCardProps> = React.memo(({
         imageUrl={member.user.profileImageUrl}
         size={48}
         presenceStatus={member.presenceStatus}
+        isOnline={
+          typeof member.online === 'boolean'
+            ? member.online
+            : member.presenceStatus === 'ONLINE'
+        }
         ringColor={member.markerColor}
       />
 

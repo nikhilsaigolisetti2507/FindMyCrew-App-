@@ -31,7 +31,10 @@ public record RegisterRequest(
 
     String profileImageUrl,
 
-    Boolean termsAccepted
+    Boolean termsAccepted,
+
+    @Size(max = 240, message = "Bio must be 240 characters or fewer.")
+    String bio
 ) {
 
     public RegisterRequest(
@@ -42,6 +45,18 @@ public record RegisterRequest(
         String avatarColor,
         String profileImageUrl
     ) {
-        this(fullName, username, email, password, avatarColor, profileImageUrl, null);
+        this(fullName, username, email, password, avatarColor, profileImageUrl, null, null);
+    }
+
+    public RegisterRequest(
+        String fullName,
+        String username,
+        String email,
+        String password,
+        String avatarColor,
+        String profileImageUrl,
+        Boolean termsAccepted
+    ) {
+        this(fullName, username, email, password, avatarColor, profileImageUrl, termsAccepted, null);
     }
 }

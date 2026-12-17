@@ -1,9 +1,14 @@
 import {
   ChatRoomSummary,
+  RoomChatClearResult,
+  RoomChatDeleteResult,
+  RoomChatDeliveryAck,
   RoomChatHistoryResponse,
   RoomChatMessage,
   RoomChatReadAck,
   RoomMember,
+  RoomMessageDeleteScope,
+  RoomMessageInfo,
   SendRoomMessageRequest,
 } from '../../types';
 import { apiRequest } from './httpClient';
@@ -48,13 +53,27 @@ export const chatApiService = {
         clientMessageId: payload.clientMessageId,
         ...(payload.messageType ? { messageType: payload.messageType } : {}),
         ...(payload.mediaUrl ? { mediaUrl: payload.mediaUrl } : {}),
+        ...(payload.thumbnailUrl ? { thumbnailUrl: payload.thumbnailUrl } : {}),
+        ...(typeof payload.mediaWidth === 'number' ? { mediaWidth: payload.mediaWidth } : {}),
+        ...(typeof payload.mediaHeight === 'number' ? { mediaHeight: payload.mediaHeight } : {}),
+        ...(typeof payload.mediaSizeBytes === 'number'
+          ? { mediaSizeBytes: payload.mediaSizeBytes }
+          : {}),
         ...(typeof payload.latitude === 'number' ? { latitude: payload.latitude } : {}),
         ...(typeof payload.longitude === 'number' ? { longitude: payload.longitude } : {}),
         ...(typeof payload.locationAccuracy === 'number'
           ? { locationAccuracy: payload.locationAccuracy }
           : {}),
         ...(payload.placeLabel ? { placeLabel: payload.placeLabel } : {}),
+        ...(payload.replyToMessageId ? { replyToMessageId: payload.replyToMessageId } : {}),
       },
+    });
+  },
+
+  async clearRoomChat(roomId: string): Promise<RoomChatClearResult> {
+    return apiRequest<RoomChatClearResult>(`/rooms/${roomId}/messages`, {
+      method: 'DELETE',
+      authenticated: true,
     });
   },
 
@@ -67,6 +86,47 @@ export const chatApiService = {
       authenticated: true,
       body: upToSeq != null ? { upToSeq } : {},
     });
+  },
+
+  async markRoomAsDelivered(
+    roomId: string,
+    upToSeq?: number
+  ): Promise<RoomChatDeliveryAck> {
+    return apiRequest<RoomChatDeliveryAck>(
+      `/rooms/${roomId}/messages/delivered`,
+      {
+        method: 'POST',
+        authenticated: true,
+        body: upToSeq != null ? { upToSeq } : {},
+      }
+    );
+  },
+
+  async getMessageInfo(
+    roomId: string,
+    messageId: string
+  ): Promise<RoomMessageInfo> {
+    return apiRequest<RoomMessageInfo>(
+      `/rooms/${roomId}/messages/${messageId}/info`,
+      {
+        method: 'GET',
+        authenticated: true,
+      }
+    );
+  },
+
+  async deleteMessage(
+    roomId: string,
+    messageId: string,
+    scope: RoomMessageDeleteScope
+  ): Promise<RoomChatDeleteResult> {
+    return apiRequest<RoomChatDeleteResult>(
+      `/rooms/${roomId}/messages/${messageId}?scope=${encodeURIComponent(scope)}`,
+      {
+        method: 'DELETE',
+        authenticated: true,
+      }
+    );
   },
 
   async getRoomMembers(roomId: string): Promise<RoomMember[]> {

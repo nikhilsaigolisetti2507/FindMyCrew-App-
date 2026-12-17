@@ -20,6 +20,18 @@ public interface RoomInvitationRepository extends JpaRepository<RoomInvitation, 
     @Query("SELECT inv FROM RoomInvitation inv WHERE UPPER(inv.invitationCode) = UPPER(:code)")
     Optional<RoomInvitation> findByInvitationCodeForUpdate(@Param("code") String code);
 
+    @Query("SELECT inv.room.id FROM RoomInvitation inv WHERE UPPER(inv.invitationCode) = UPPER(:code)")
+    Optional<UUID> findRoomIdByInvitationCode(@Param("code") String code);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+        SELECT inv FROM RoomInvitation inv
+        WHERE inv.room.id = :roomId
+          AND inv.invitedUser IS NULL
+          AND inv.status = com.findmycrew.model.InvitationStatus.ACTIVE
+        """)
+    List<RoomInvitation> findActiveOpenRoomInvitationsForUpdate(@Param("roomId") UUID roomId);
+
     @Query("""
         SELECT inv FROM RoomInvitation inv
         JOIN FETCH inv.invitedBy

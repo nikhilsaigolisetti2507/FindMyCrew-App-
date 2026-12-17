@@ -1,5 +1,6 @@
 package com.findmycrew.websocket;
 
+import java.time.Instant;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
@@ -20,7 +21,10 @@ public class WebSocketSessionRegistry {
 
     private final ConcurrentHashMap<String, UUID> sessionToUser = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<UUID, Set<String>> userToSessions = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<UUID, Boolean> disconnectedAfterSession = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, String> sessionToTokenSid = new ConcurrentHashMap<>();
+    private final Set<String> evictedSessionIds = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<UUID, Instant> disconnectedAfterSession = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<UUID, Instant> backgroundHeartbeatAt = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Set<UUID>> sessionAuthorizedRooms = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, ConcurrentHashMap<String, UUID>> sessionSubscriptionRooms =
         new ConcurrentHashMap<>();
@@ -34,12 +38,62 @@ public class WebSocketSessionRegistry {
         disconnectedAfterSession.remove(userId);
     }
 
+    public void registerSessionWithTokenSid(String sessionId, UUID userId, String tokenSessionId) {
+        if (sessionId == null || userId == null) {
+            return;
+        }
+        evictedSessionIds.remove(sessionId);
+        if (tokenSessionId != null && !tokenSessionId.isBlank()) {
+            sessionToTokenSid.put(sessionId, tokenSessionId);
+        }
+        registerSession(sessionId, userId);
+    }
+
+    public String getTokenSid(String sessionId) {
+        return sessionId != null ? sessionToTokenSid.get(sessionId) : null;
+    }
+
+    public boolean isStompSessionEvicted(String sessionId) {
+        return sessionId != null && evictedSessionIds.contains(sessionId);
+    }
+
+    public void evictStompSession(String sessionId) {
+        if (sessionId == null) {
+            return;
+        }
+        evictedSessionIds.add(sessionId);
+        sessionAuthorizedRooms.remove(sessionId);
+        sessionSubscriptionRooms.remove(sessionId);
+    }
+
+    public boolean isSessionOwnedByUser(String sessionId, UUID userId) {
+        if (sessionId == null || userId == null) {
+            return false;
+        }
+        return userId.equals(sessionToUser.get(sessionId));
+    }
+
+    public void revokeStaleUserSessions(UUID userId, String activeTokenSessionId) {
+        if (userId == null) {
+            return;
+        }
+        Set<String> sessions = userToSessions.getOrDefault(userId, Collections.emptySet());
+        for (String stompSessionId : sessions) {
+            String boundSid = sessionToTokenSid.get(stompSessionId);
+            if (activeTokenSessionId == null || !activeTokenSessionId.equals(boundSid)) {
+                evictStompSession(stompSessionId);
+            }
+        }
+    }
+
     public DisconnectResult unregisterSession(String sessionId) {
         if (sessionId == null) {
             return new DisconnectResult(null, false);
         }
         sessionAuthorizedRooms.remove(sessionId);
         sessionSubscriptionRooms.remove(sessionId);
+        sessionToTokenSid.remove(sessionId);
+        evictedSessionIds.remove(sessionId);
 
         UUID userId = sessionToUser.remove(sessionId);
         if (userId == null) {
@@ -57,7 +111,7 @@ public class WebSocketSessionRegistry {
         });
 
         if (lastSession[0]) {
-            disconnectedAfterSession.put(userId, Boolean.TRUE);
+            disconnectedAfterSession.put(userId, Instant.now());
         }
 
         return new DisconnectResult(userId, lastSession[0]);
@@ -71,14 +125,43 @@ public class WebSocketSessionRegistry {
         return sessions != null && !sessions.isEmpty();
     }
 
+    public Instant getDisconnectedAt(UUID userId) {
+        return userId != null ? disconnectedAfterSession.get(userId) : null;
+    }
+
     public boolean wasDisconnectedAfterSession(UUID userId) {
-        return userId != null && Boolean.TRUE.equals(disconnectedAfterSession.get(userId));
+        return getDisconnectedAt(userId) != null;
     }
 
     public void markUserActiveViaUpdate(UUID userId) {
         if (userId != null) {
             disconnectedAfterSession.remove(userId);
         }
+    }
+
+    public void recordBackgroundHeartbeat(UUID userId) {
+        if (userId != null) {
+            backgroundHeartbeatAt.put(userId, Instant.now());
+            disconnectedAfterSession.remove(userId);
+        }
+    }
+
+    public void clearBackgroundHeartbeat(UUID userId) {
+        if (userId != null) {
+            backgroundHeartbeatAt.remove(userId);
+        }
+    }
+
+    public boolean hasRecentBackgroundHeartbeat(UUID userId, Instant now, long maxAgeSeconds) {
+        if (userId == null || now == null) {
+            return false;
+        }
+        Instant lastBeat = backgroundHeartbeatAt.get(userId);
+        if (lastBeat == null) {
+            return false;
+        }
+        long ageSec = Math.max(0L, java.time.Duration.between(lastBeat, now).getSeconds());
+        return ageSec < Math.max(15L, maxAgeSeconds);
     }
 
     public void registerRoomSubscription(
@@ -149,7 +232,7 @@ public class WebSocketSessionRegistry {
     }
 
     public boolean isSessionAuthorizedForRoom(String sessionId, UUID roomId) {
-        if (sessionId == null || roomId == null) {
+        if (sessionId == null || roomId == null || evictedSessionIds.contains(sessionId)) {
             return false;
         }
         Set<UUID> rooms = sessionAuthorizedRooms.get(sessionId);

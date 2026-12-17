@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Platform, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { AppTheme, radius, spacing } from '../../theme';
 import { useCurrentLocation, useLiveSync, useTheme, useToast } from '../../hooks';
@@ -7,6 +7,7 @@ import {
   backgroundLocationCoordinator,
   BROWSER_BACKGROUND_LIMITATION_NOTICE,
   locationPermissionService,
+  resolveBackgroundWarningState,
 } from '../../services';
 import { StatusBadge } from '../common/StatusBadge';
 
@@ -23,12 +24,43 @@ export const BackgroundOfflineStatusRows: React.FC = () => {
     isSharingEnabled,
     pendingOfflineCount,
     isFlushingOfflineQueue,
+    backgroundTrackingEnabled = false,
+    setBackgroundTrackingEnabled,
+    retryBackgroundService,
     backgroundTrackingStatus,
     flushOfflineQueueNow,
     refreshBackgroundSyncStatus,
   } = useLiveSync();
 
   const [requestingBg, setRequestingBg] = useState(false);
+
+  const handleToggleBackgroundTracking = async (nextEnabled: boolean) => {
+    setRequestingBg(true);
+    try {
+      const granted = (await setBackgroundTrackingEnabled?.(nextEnabled)) ?? false;
+      if (!nextEnabled) {
+        showToast(
+          'Background Tracking Disabled',
+          'Live sharing will stay active only while FindMyCrew is open in the foreground.',
+          'info'
+        );
+      } else if (granted) {
+        showToast(
+          'Background Tracking Enabled',
+          'Consented live GPS can continue in the background when minimized.',
+          'success'
+        );
+      } else {
+        showToast(
+          'Always Location Recommended',
+          'Grant "Allow all the time" in system Settings if you want background tracking when FindMyCrew is closed.',
+          'warning'
+        );
+      }
+    } finally {
+      setRequestingBg(false);
+    }
+  };
 
   const handleRequestBackgroundAccess = async () => {
     setRequestingBg(true);
@@ -72,38 +104,73 @@ export const BackgroundOfflineStatusRows: React.FC = () => {
   const isWeb = Platform.OS === 'web';
   const isAndroid = Platform.OS === 'android';
 
+  const bgEval = resolveBackgroundWarningState({
+    platform: Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'web',
+    backgroundTrackingEnabled,
+    isSharingEnabled,
+    foregroundGranted: permissionDetails.granted,
+    preciseLocationEnabled: true,
+    backgroundGranted: permissionDetails.backgroundGranted,
+    networkConnected: isNetworkConnected,
+    status: backgroundTrackingStatus,
+  });
+
+  const hardBatteryRestricted = Boolean(
+    backgroundTrackingStatus?.backgroundRestricted ||
+      (typeof backgroundTrackingStatus?.appStandbyBucket === 'number' &&
+        backgroundTrackingStatus.appStandbyBucket >= 45) ||
+      backgroundTrackingStatus?.batteryMode === 'RESTRICTED'
+  );
+
   const bgTone: 'success' | 'warning' | 'neutral' = isWeb
     ? 'warning'
-    : isSharingEnabled &&
-      (backgroundTrackingStatus?.serviceRunning ||
-        backgroundTrackingStatus?.taskManagerActive ||
-        permissionDetails.backgroundGranted)
-    ? 'success'
-    : permissionDetails.backgroundGranted
-    ? 'success'
-    : 'warning';
+    : !backgroundTrackingEnabled
+    ? 'neutral'
+    : !permissionDetails.backgroundGranted ||
+      hardBatteryRestricted ||
+      (isSharingEnabled && backgroundTrackingStatus?.supported && !backgroundTrackingStatus.serviceRunning)
+    ? 'warning'
+    : 'success';
 
   const bgBadgeLabel = isWeb
     ? 'Foreground Only'
+    : !backgroundTrackingEnabled
+    ? 'DISABLED'
+    : !permissionDetails.backgroundGranted
+    ? 'While In Use'
+    : hardBatteryRestricted
+    ? 'Restricted'
     : isSharingEnabled && backgroundTrackingStatus?.serviceRunning
-    ? 'Active'
-    : permissionDetails.backgroundGranted
-    ? 'Always Ready'
-    : 'While In Use';
+    ? 'ENABLED • Active'
+    : 'ENABLED • Ready';
+
+  const oemLabel =
+    backgroundTrackingStatus?.oemAggressiveBatteryManagement &&
+    backgroundTrackingStatus?.manufacturer
+      ? ` (${backgroundTrackingStatus.manufacturer})`
+      : '';
 
   const bgDescription = isWeb
     ? BROWSER_BACKGROUND_LIMITATION_NOTICE
+    : !backgroundTrackingEnabled
+    ? 'Disabled by your preference. Live location sharing runs only while FindMyCrew is open in the foreground.'
     : isAndroid
-    ? isSharingEnabled && backgroundTrackingStatus?.serviceRunning
-      ? 'Android Foreground Service is active with a persistent status-bar notification and recent-apps survival support.'
-      : permissionDetails.backgroundGranted
-      ? 'Android Foreground Service & WorkManager auto-sync are ready whenever you turn sharing ON.'
-      : 'Allow "Always" background location so Android can continue sharing if swiped from Recent Apps.'
+    ? !permissionDetails.backgroundGranted
+      ? 'Enabled — grant "Allow all the time" background location so Android can continue sharing if minimized or removed from Recents.'
+      : hardBatteryRestricted
+      ? 'Android "Allow background usage" is turned off or restricted for FindMyCrew. Enable "Allow background usage" in App Battery settings.'
+      : isSharingEnabled && !backgroundTrackingStatus?.serviceRunning
+      ? 'Foreground tracking service is paused or stopped by the OS. Tap Retry Service or check App Battery settings.'
+      : backgroundTrackingStatus?.batteryOptimizationIgnored
+      ? 'Allow background usage: Unrestricted • Android Foreground Service active for screen lock and Recents.'
+      : backgroundTrackingStatus?.powerSaveMode
+      ? 'Allow background usage: ON (Optimized) while Battery Saver is active. GPS cadence may tighten when screen is off.'
+      : `Allow background usage: ON (Optimized)${oemLabel} • Android Foreground Service is permitted (force-stop or OEM deep sleep still applies).`
     : isSharingEnabled && backgroundTrackingStatus?.taskManagerActive
-    ? 'iOS Core Location background updates active whenever consented sharing is ON.'
+    ? 'Enabled — iOS Core Location background updates active while sharing is ON.'
     : permissionDetails.backgroundGranted
-    ? 'iOS Always location authorization granted for background crew sharing.'
-    : 'Grant "Always" location permission in iOS Settings to share reliably while minimized.';
+    ? 'Enabled — iOS Always location authorization granted.'
+    : 'Enabled — grant "Always" location permission in iOS Settings for background updates.';
 
   return (
     <>
@@ -122,7 +189,7 @@ export const BackgroundOfflineStatusRows: React.FC = () => {
           </View>
           <Text style={styles.rowDesc}>{bgDescription}</Text>
 
-          {!isWeb && (!permissionDetails.backgroundGranted || (isAndroid && backgroundTrackingStatus?.supported && !backgroundTrackingStatus.batteryOptimizationIgnored)) ? (
+          {!isWeb && backgroundTrackingEnabled ? (
             <View style={styles.actionChips}>
               {!permissionDetails.backgroundGranted ? (
                 <TouchableOpacity
@@ -136,20 +203,45 @@ export const BackgroundOfflineStatusRows: React.FC = () => {
                 </TouchableOpacity>
               ) : null}
               {isAndroid &&
-              backgroundTrackingStatus?.supported &&
-              !backgroundTrackingStatus.batteryOptimizationIgnored ? (
+              bgEval.kind === 'SERVICE_PAUSED' &&
+              retryBackgroundService ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    retryBackgroundService().catch(() => undefined);
+                  }}
+                  style={styles.actionChip}
+                >
+                  <Text style={styles.actionChipText}>Retry Service</Text>
+                </TouchableOpacity>
+              ) : null}
+              {isAndroid && backgroundTrackingStatus?.supported ? (
                 <TouchableOpacity
                   onPress={() =>
                     backgroundLocationCoordinator.openBatteryOptimizationSettings()
                   }
                   style={styles.actionChip}
                 >
-                  <Text style={styles.actionChipText}>Unrestricted Battery</Text>
+                  <Text style={styles.actionChipText}>
+                    {hardBatteryRestricted
+                      ? 'Enable Allow Background Usage'
+                      : 'App Battery Settings'}
+                  </Text>
                 </TouchableOpacity>
               ) : null}
             </View>
           ) : null}
         </View>
+        {!isWeb ? (
+          <Switch
+            value={backgroundTrackingEnabled}
+            disabled={requestingBg}
+            onValueChange={handleToggleBackgroundTracking}
+            trackColor={{ false: colors.borderStrong, true: colors.accentPrimary }}
+            thumbColor={colors.white}
+            accessibilityLabel="Toggle background live tracking"
+            testID="background-tracking-toggle-switch"
+          />
+        ) : null}
       </View>
 
       <View style={styles.divider} />

@@ -15,3 +15,4 @@ export {
 export type { ChatConnectionNotice, ChatErrorDetails } from './ChatContext';
 export { ToastProvider, useToast } from './ToastContext';
 export { ThemeProvider, useTheme } from './ThemeContext';
+export { NavigationUiProvider, useNavigationUi } from './NavigationUiContext';

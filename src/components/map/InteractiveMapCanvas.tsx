@@ -19,6 +19,7 @@ import { AppTheme } from '../../theme';
 import { useTheme } from '../../context/ThemeContext';
 import { InteractiveMapHandle, InteractiveMapProps } from './InteractiveMap.types';
 import { ClusterMarkerPin, MemberMarkerPin } from './MemberMarkerPin';
+import { DestinationMarkerPin } from './DestinationMarkerPin';
 import { clusterMapMarkers } from './markerClustering';
 
 /**
@@ -35,6 +36,9 @@ export const InteractiveMapCanvas = forwardRef<
       markers,
       currentUserLocation,
       selectedUserId,
+      activeDestination,
+      destinationRoutes = [],
+      onPressDestination,
       onSelectMember,
       bannerNote,
     },
@@ -98,26 +102,33 @@ export const InteractiveMapCanvas = forwardRef<
     );
 
     const fitAllMarkers = useCallback(() => {
-      if (markers.length === 0) {
-        if (currentUserLocation) {
-          setCenter({
-            latitude: currentUserLocation.latitude,
-            longitude: currentUserLocation.longitude,
-          });
-          setZoomLevel(1.25);
+      const lats: number[] = markers.map((m) => m.location.latitude);
+      const lngs: number[] = markers.map((m) => m.location.longitude);
+      if (lats.length === 0 && currentUserLocation) {
+        lats.push(currentUserLocation.latitude);
+        lngs.push(currentUserLocation.longitude);
+      }
+      if (activeDestination) {
+        lats.push(activeDestination.latitude);
+        lngs.push(activeDestination.longitude);
+      }
+      destinationRoutes.forEach((r) => {
+        if (!r.coordinates || r.coordinates.length === 0) return;
+        const step = Math.max(1, Math.floor(r.coordinates.length / 8));
+        for (let i = 0; i < r.coordinates.length; i += step) {
+          lats.push(r.coordinates[i].latitude);
+          lngs.push(r.coordinates[i].longitude);
         }
+      });
+
+      if (lats.length === 0) {
         return;
       }
-      if (markers.length === 1) {
-        setCenter({
-          latitude: markers[0].location.latitude,
-          longitude: markers[0].location.longitude,
-        });
-        setZoomLevel(1.3);
+      if (lats.length === 1) {
+        setCenter({ latitude: lats[0], longitude: lngs[0] });
+        setZoomLevel(1.25);
         return;
       }
-      const lats = markers.map((m) => m.location.latitude);
-      const lngs = markers.map((m) => m.location.longitude);
       const minLat = Math.min(...lats);
       const maxLat = Math.max(...lats);
       const minLng = Math.min(...lngs);
@@ -135,20 +146,35 @@ export const InteractiveMapCanvas = forwardRef<
         Math.max(0.4, 0.042 / Math.max(latSpan, lngSpan))
       );
       setZoomLevel(Number(fittedZoom.toFixed(2)));
-    }, [currentUserLocation, markers]);
+    }, [activeDestination, currentUserLocation, destinationRoutes, markers]);
 
-    // Auto-fit once per room (and re-fit when upgrading from <=1 marker to multi-member snapshot)
+    const routedMemberIds = Array.from(
+      new Set(destinationRoutes.map((route) => route.userId))
+    )
+      .sort()
+      .join(',');
+    const destCanvasFitSig = activeDestination
+      ? `${activeDestination.latitude.toFixed(4)},${activeDestination.longitude.toFixed(4)}:${
+          destinationRoutes.length > 0 ? `routed:${routedMemberIds}` : 'pin'
+        }`
+      : 'none';
+
+    // Auto-fit once per room (and when shared destination / calculated routes arrive)
     useEffect(() => {
-      const modeKey = `${roomId ?? 'default'}:${markers.length > 1 ? 'multi' : markers.length === 1 ? 'single' : 'none'}`;
-      if (markers.length === 0) return;
-      if (selectedUserId && autoFitStateRef.current?.startsWith(`${roomId ?? 'default'}:`)) {
+      const modeKey = `${roomId ?? 'default'}:${markers.length > 1 ? 'multi' : markers.length === 1 ? 'single' : 'none'}:${destCanvasFitSig}`;
+      if (markers.length === 0 && !activeDestination) return;
+      if (
+        selectedUserId &&
+        destCanvasFitSig === 'none' &&
+        autoFitStateRef.current?.startsWith(`${roomId ?? 'default'}:`)
+      ) {
         return;
       }
       if (autoFitStateRef.current !== modeKey) {
         autoFitStateRef.current = modeKey;
         fitAllMarkers();
       }
-    }, [fitAllMarkers, markers.length, roomId, selectedUserId]);
+    }, [activeDestination, destCanvasFitSig, fitAllMarkers, markers.length, roomId, selectedUserId]);
 
     useImperativeHandle(ref, () => ({
       zoomIn: () => setZoomLevel((z) => Math.min(2.6, Number((z * 1.28).toFixed(2)))),
@@ -168,6 +194,11 @@ export const InteractiveMapCanvas = forwardRef<
         setCenter({ latitude, longitude });
         setZoomLevel((z) => Math.max(z, 1.35));
       },
+      resetNorth: () => undefined,
+      followLocation: (latitude, longitude) => {
+        setCenter({ latitude, longitude });
+        setZoomLevel((z) => Math.max(z, 1.45));
+      },
     }));
 
     const projectedEntries = useMemo(() => {
@@ -178,9 +209,9 @@ export const InteractiveMapCanvas = forwardRef<
 
       return clustered.map((entry) => {
         const lat =
-          entry.kind === 'marker' ? entry.item.location.latitude : entry.latitude;
+          entry.kind === 'marker' ? entry.item.renderLatitude : entry.latitude;
         const lng =
-          entry.kind === 'marker' ? entry.item.location.longitude : entry.longitude;
+          entry.kind === 'marker' ? entry.item.renderLongitude : entry.longitude;
 
         const normX = (lng - (center.longitude - lngSpan / 2)) / lngSpan;
         const normY = ((center.latitude + latSpan / 2) - lat) / latSpan;
@@ -195,6 +226,84 @@ export const InteractiveMapCanvas = forwardRef<
       center.longitude,
       markers,
       selectedUserId,
+      size.height,
+      size.width,
+      zoomLevel,
+    ]);
+
+    const projectedDestination = useMemo(() => {
+      if (!activeDestination) return null;
+      const latSpan = 0.042 / zoomLevel;
+      const lngSpan = 0.046 / zoomLevel;
+      const x =
+        ((activeDestination.longitude - (center.longitude - lngSpan / 2)) /
+          lngSpan) *
+        size.width;
+      const y =
+        ((center.latitude + latSpan / 2 - activeDestination.latitude) /
+          latSpan) *
+        size.height;
+      return { destination: activeDestination, x, y };
+    }, [
+      activeDestination,
+      center.latitude,
+      center.longitude,
+      size.height,
+      size.width,
+      zoomLevel,
+    ]);
+
+    const projectedRoutes = useMemo(() => {
+      const latSpan = 0.042 / zoomLevel;
+      const lngSpan = 0.046 / zoomLevel;
+      const projectPt = (lat: number, lng: number) => ({
+        x: ((lng - (center.longitude - lngSpan / 2)) / lngSpan) * size.width,
+        y: ((center.latitude + latSpan / 2 - lat) / latSpan) * size.height,
+      });
+
+      const segments: Array<{
+        key: string;
+        x1: number;
+        y1: number;
+        x2: number;
+        y2: number;
+        color: string;
+        selected: boolean;
+        isAlternative: boolean;
+      }> = [];
+
+      [...destinationRoutes]
+        .sort((a, b) => Number(Boolean(a.isSelected)) - Number(Boolean(b.isSelected)))
+        .forEach((route, rIdx) => {
+          const selected = route.isSelected !== false;
+          const isAlternative = Boolean(route.isAlternative);
+          for (let i = 0; i < route.coordinates.length - 1; i += 1) {
+            const p1 = projectPt(
+              route.coordinates[i].latitude,
+              route.coordinates[i].longitude
+            );
+            const p2 = projectPt(
+              route.coordinates[i + 1].latitude,
+              route.coordinates[i + 1].longitude
+            );
+            segments.push({
+              key: `route-${route.userId}-${route.routeId ?? rIdx}-${i}`,
+              x1: p1.x,
+              y1: p1.y,
+              x2: p2.x,
+              y2: p2.y,
+              color: route.color,
+              selected,
+              isAlternative,
+            });
+          }
+        });
+
+      return segments;
+    }, [
+      center.latitude,
+      center.longitude,
+      destinationRoutes,
       size.height,
       size.width,
       zoomLevel,
@@ -217,6 +326,58 @@ export const InteractiveMapCanvas = forwardRef<
       {/* Subtle radar rings around center */}
       <View style={styles.radarOuter} pointerEvents="none" />
       <View style={styles.radarInner} pointerEvents="none" />
+
+      {/* Projected live member-to-destination route segments */}
+      {projectedRoutes.map((seg) => {
+        const dx = seg.x2 - seg.x1;
+        const dy = seg.y2 - seg.y1;
+        const length = Math.hypot(dx, dy);
+        if (length < 1) return null;
+        const angleRad = Math.atan2(dy, dx);
+        const cx = (seg.x1 + seg.x2) / 2;
+        const cy = (seg.y1 + seg.y2) / 2;
+        return (
+          <View
+            key={seg.key}
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              left: cx - length / 2,
+              top: cy - (seg.selected ? 2.5 : seg.isAlternative ? 1.25 : 2),
+              width: length,
+              height: seg.selected ? 5 : seg.isAlternative ? 2.5 : 4,
+              backgroundColor: seg.color,
+              borderRadius: 3,
+              opacity: seg.selected ? 0.94 : seg.isAlternative ? 0.45 : 0.88,
+              transform: [{ rotate: `${angleRad}rad` }],
+              zIndex: seg.selected ? 14 : seg.isAlternative ? 9 : 12,
+            }}
+          />
+        );
+      })}
+
+      {/* Room shared destination marker */}
+      {projectedDestination &&
+      projectedDestination.x >= -100 &&
+      projectedDestination.x <= size.width + 100 &&
+      projectedDestination.y >= -100 &&
+      projectedDestination.y <= size.height + 100 ? (
+        <View
+          style={[
+            styles.markerPosition,
+            {
+              left: projectedDestination.x - 32,
+              top: projectedDestination.y - 40,
+              zIndex: 35,
+            },
+          ]}
+        >
+          <DestinationMarkerPin
+            label={projectedDestination.destination.name}
+            onPress={() => onPressDestination?.(projectedDestination.destination)}
+          />
+        </View>
+      ) : null}
 
       {/* Subtle neighborhood watermarks */}
       <Text style={[styles.areaLabel, { top: '22%', left: '14%' }]}>NORTH BEACH</Text>

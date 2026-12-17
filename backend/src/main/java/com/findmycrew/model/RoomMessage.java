@@ -54,6 +54,18 @@ public class RoomMessage {
     @Column(name = "media_url", columnDefinition = "TEXT")
     private String mediaUrl;
 
+    @Column(name = "thumbnail_url", columnDefinition = "TEXT")
+    private String thumbnailUrl;
+
+    @Column(name = "media_width")
+    private Integer mediaWidth;
+
+    @Column(name = "media_height")
+    private Integer mediaHeight;
+
+    @Column(name = "media_size_bytes")
+    private Long mediaSizeBytes;
+
     @Column(name = "latitude")
     private Double latitude;
 
@@ -65,6 +77,30 @@ public class RoomMessage {
 
     @Column(name = "place_label", length = 160)
     private String placeLabel;
+
+    @Column(name = "deleted_for_everyone", nullable = false)
+    private boolean deletedForEveryone = false;
+
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
+
+    @Column(name = "deleted_by")
+    private UUID deletedBy;
+
+    @Column(name = "reply_to_message_id")
+    private UUID replyToMessageId;
+
+    @Column(name = "reply_to_sender_id")
+    private UUID replyToSenderId;
+
+    @Column(name = "reply_to_sender_name", length = 100)
+    private String replyToSenderName;
+
+    @Column(name = "reply_to_message_type", length = 24)
+    private String replyToMessageType;
+
+    @Column(name = "reply_to_preview", length = 240)
+    private String replyToPreview;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -151,6 +187,38 @@ public class RoomMessage {
         this.mediaUrl = mediaUrl;
     }
 
+    public String getThumbnailUrl() {
+        return thumbnailUrl;
+    }
+
+    public void setThumbnailUrl(String thumbnailUrl) {
+        this.thumbnailUrl = thumbnailUrl;
+    }
+
+    public Integer getMediaWidth() {
+        return mediaWidth;
+    }
+
+    public void setMediaWidth(Integer mediaWidth) {
+        this.mediaWidth = mediaWidth;
+    }
+
+    public Integer getMediaHeight() {
+        return mediaHeight;
+    }
+
+    public void setMediaHeight(Integer mediaHeight) {
+        this.mediaHeight = mediaHeight;
+    }
+
+    public Long getMediaSizeBytes() {
+        return mediaSizeBytes;
+    }
+
+    public void setMediaSizeBytes(Long mediaSizeBytes) {
+        this.mediaSizeBytes = mediaSizeBytes;
+    }
+
     public Double getLatitude() {
         return latitude;
     }
@@ -181,5 +249,69 @@ public class RoomMessage {
 
     public void setPlaceLabel(String placeLabel) {
         this.placeLabel = placeLabel;
+    }
+
+    public boolean isDeletedForEveryone() {
+        return deletedForEveryone;
+    }
+
+    public void setDeletedForEveryone(boolean deletedForEveryone) {
+        this.deletedForEveryone = deletedForEveryone;
+    }
+
+    public Instant getDeletedAt() {
+        return deletedAt;
+    }
+
+    public void setDeletedAt(Instant deletedAt) {
+        this.deletedAt = deletedAt;
+    }
+
+    public UUID getDeletedBy() {
+        return deletedBy;
+    }
+
+    public void setDeletedBy(UUID deletedBy) {
+        this.deletedBy = deletedBy;
+    }
+
+    public UUID getReplyToMessageId() {
+        return replyToMessageId;
+    }
+
+    public void setReplyToMessageId(UUID replyToMessageId) {
+        this.replyToMessageId = replyToMessageId;
+    }
+
+    public UUID getReplyToSenderId() {
+        return replyToSenderId;
+    }
+
+    public void setReplyToSenderId(UUID replyToSenderId) {
+        this.replyToSenderId = replyToSenderId;
+    }
+
+    public String getReplyToSenderName() {
+        return replyToSenderName;
+    }
+
+    public void setReplyToSenderName(String replyToSenderName) {
+        this.replyToSenderName = replyToSenderName;
+    }
+
+    public String getReplyToMessageType() {
+        return replyToMessageType;
+    }
+
+    public void setReplyToMessageType(String replyToMessageType) {
+        this.replyToMessageType = replyToMessageType;
+    }
+
+    public String getReplyToPreview() {
+        return replyToPreview;
+    }
+
+    public void setReplyToPreview(String replyToPreview) {
+        this.replyToPreview = replyToPreview;
     }
 }

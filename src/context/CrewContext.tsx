@@ -7,7 +7,10 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { Platform } from 'react-native';
 import {
+  DEFAULT_USER_SETTINGS,
+  EMPTY_USER_PROFILE,
   Location,
   NotificationItem,
   Room,
@@ -20,13 +23,14 @@ import {
   User,
   UserSettings,
 } from '../types';
-import { MOCK_CURRENT_USER, MOCK_INITIAL_SETTINGS, MOCK_SAMPLE_LOCATIONS } from '../mock';
 import {
   CreateInvitationPayload,
   invitationApiService,
+  locationWebSocketClient,
   memberApiService,
   notificationApiService,
   roomApiService,
+  smartNotificationService,
 } from '../services';
 import { useAuth } from './AuthContext';
 
@@ -48,6 +52,8 @@ interface CrewContextValue {
   notifications: NotificationItem[];
   recentActivity: RoomActivityEvent[];
   isLoadingActivity: boolean;
+  isLoadingNotifications: boolean;
+  notificationsError: string | null;
   unreadNotificationCount: number;
   settings: UserSettings;
   isLoadingRooms: boolean;
@@ -81,10 +87,6 @@ interface CrewContextValue {
     payload?: CreateInvitationPayload
   ) => Promise<RoomInvitation>;
   sendInvitation: (roomId: string, targetUser: User) => Promise<RoomInvitation>;
-  revokeInvitation: (
-    roomId: string,
-    invitationId: string
-  ) => Promise<RoomInvitation>;
   respondToInvitation: (
     invitationId: string,
     accept: boolean
@@ -106,7 +108,7 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const { user, isAuthenticated } = useAuth();
-  const activeUser = user ?? MOCK_CURRENT_USER;
+  const activeUser = user ?? EMPTY_USER_PROFILE;
 
   const [rooms, setRooms] = useState<Room[]>([]);
   const [backendNotifications, setBackendNotifications] = useState<NotificationItem[]>([]);
@@ -119,15 +121,19 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
   const [invitations, setInvitations] = useState<RoomInvitation[]>([]);
   const [sentInvitations, setSentInvitations] = useState<RoomInvitation[]>([]);
   const [readNotifIds, setReadNotifIds] = useState<Record<string, boolean>>({});
-  const [settings, setSettings] = useState<UserSettings>(MOCK_INITIAL_SETTINGS);
+  const [settings, setSettings] = useState<UserSettings>(DEFAULT_USER_SETTINGS);
   const [isLoadingRooms, setIsLoadingRooms] = useState(false);
   const [recentActivity, setRecentActivity] = useState<RoomActivityEvent[]>([]);
   const [isLoadingActivity, setIsLoadingActivity] = useState(false);
+  const [isLoadingNotifications, setIsLoadingNotifications] = useState(false);
+  const [notificationsError, setNotificationsError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [roomsError, setRoomsError] = useState<Error | null>(null);
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
+  const notifInFlightRef = useRef<Promise<void> | null>(null);
+  const roomDetailsInFlightRef = useRef<Record<string, Promise<RoomDetailsResponse>>>({});
 
-  const sampleLocationsByUserId = MOCK_SAMPLE_LOCATIONS;
+  const sampleLocationsByUserId: Record<string, Location> = {};
 
   const refreshRooms = useCallback(async (): Promise<void> => {
     if (!isAuthenticated || !user) {
@@ -165,17 +171,33 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const refreshNotifications = useCallback(async () => {
     if (!isAuthenticated || !user) return;
-    try {
-      if (typeof notificationApiService?.listNotifications !== 'function') {
-        return;
-      }
-      const page = await notificationApiService.listNotifications(0, 30);
-      if (page && Array.isArray(page.items)) {
-        setBackendNotifications(page.items);
-      }
-    } catch {
-      // Keep local invitation alerts resilient if notification fetch fails
+    if (typeof notificationApiService?.listNotifications !== 'function') {
+      return;
     }
+    if (notifInFlightRef.current) {
+      return notifInFlightRef.current;
+    }
+    const task = (async () => {
+      setIsLoadingNotifications(true);
+      setNotificationsError(null);
+      try {
+        const page = await notificationApiService.listNotifications(0, 30);
+        if (page && Array.isArray(page.items)) {
+          setBackendNotifications(page.items);
+        }
+      } catch (err) {
+        setNotificationsError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load notifications right now.'
+        );
+      } finally {
+        setIsLoadingNotifications(false);
+        notifInFlightRef.current = null;
+      }
+    })();
+    notifInFlightRef.current = task;
+    return task;
   }, [isAuthenticated, user]);
 
   const refreshActivity = useCallback(async () => {
@@ -214,6 +236,47 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [isAuthenticated, user, refreshRooms, refreshNotifications, refreshActivity]);
 
+  useEffect(() => {
+    if (!isAuthenticated || !user) {
+      return;
+    }
+    const unsub = locationWebSocketClient.subscribeUserNotifications?.((incoming) => {
+      if (!incoming || !incoming.id) return;
+      setBackendNotifications((prev) => {
+        if (prev.some((existing) => existing.id === incoming.id)) {
+          return prev;
+        }
+        return [incoming, ...prev].slice(0, 60);
+      });
+
+      if (incoming.eventType === 'ROOM_INVITATION') {
+        invitationApiService
+          .listIncomingInvitations()
+          .then((list) => {
+            if (Array.isArray(list)) setInvitations(list);
+          })
+          .catch(() => undefined);
+      }
+
+      const activeChatRoomId = smartNotificationService?.getActiveChatRoomId?.() ?? null;
+      const isCurrentlyViewingThatChat =
+        Boolean(incoming.relatedRoomId) &&
+        incoming.relatedRoomId === activeChatRoomId &&
+        (incoming.type === 'CHAT' ||
+          incoming.eventType === 'CHAT_MESSAGE' ||
+          incoming.eventType === 'CHAT_IMAGE');
+
+      if (!isCurrentlyViewingThatChat && Platform.OS !== 'web') {
+        smartNotificationService?.presentPrivacySafeLocalNotification?.(incoming).catch(
+          () => undefined
+        );
+      }
+    });
+    return () => {
+      unsub?.();
+    };
+  }, [isAuthenticated, user]);
+
   const applyRoomDetails = useCallback((details: RoomDetailsResponse) => {
     setRooms((prev) => {
       const idx = prev.findIndex((r) => r.id === details.room.id);
@@ -236,9 +299,21 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const fetchRoomDetails = useCallback(
     async (roomId: string): Promise<RoomDetailsResponse> => {
-      const details = await roomApiService.getRoomDetails(roomId);
-      applyRoomDetails(details);
-      return details;
+      const existing = roomDetailsInFlightRef.current[roomId];
+      if (existing) {
+        return existing;
+      }
+      const task = (async () => {
+        try {
+          const details = await roomApiService.getRoomDetails(roomId);
+          applyRoomDetails(details);
+          return details;
+        } finally {
+          delete roomDetailsInFlightRef.current[roomId];
+        }
+      })();
+      roomDetailsInFlightRef.current[roomId] = task;
+      return task;
     },
     [applyRoomDetails]
   );
@@ -553,24 +628,6 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
     []
   );
 
-  const revokeInvitation = useCallback(
-    async (roomId: string, invitationId: string): Promise<RoomInvitation> => {
-      setIsBusy(true);
-      try {
-        const revoked = await invitationApiService.revokeInvitation(
-          roomId,
-          invitationId
-        );
-        const details = await roomApiService.getRoomDetails(roomId);
-        applyRoomDetails(details);
-        return revoked;
-      } finally {
-        setIsBusy(false);
-      }
-    },
-    [applyRoomDetails]
-  );
-
   const respondToInvitation = useCallback(
     async (invitationId: string, accept: boolean): Promise<Room | null> => {
       const targetInvite = invitations.find((i) => i.id === invitationId);
@@ -747,12 +804,13 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
         setRooms((prev) =>
           prev.map((r) => (r.id === roomId ? { ...r, ...updatedRoom } : r))
         );
+        await fetchRoomDetails(roomId).catch(() => undefined);
         return updatedRoom;
       } finally {
         setIsBusy(false);
       }
     },
-    []
+    [fetchRoomDetails]
   );
 
   const toggleRoomLocationSharing = useCallback(
@@ -828,6 +886,8 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
         notifications,
         recentActivity,
         isLoadingActivity,
+        isLoadingNotifications,
+        notificationsError,
         unreadNotificationCount,
         settings,
         isLoadingRooms,
@@ -854,7 +914,6 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
         searchInvitableUsers,
         createInvitation,
         sendInvitation,
-        revokeInvitation,
         respondToInvitation,
         acceptIncomingInvitation,
         listPendingJoinRequests,

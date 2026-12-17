@@ -208,7 +208,6 @@ jest.mock('../services/api/invitationApi', () => {
       }),
       createInvitation: jest.fn(async () => activeInvite),
       listRoomInvitations: jest.fn(async () => [activeInvite]),
-      revokeInvitation: jest.fn(async () => ({ ...activeInvite, status: 'REVOKED' })),
       listIncomingInvitations: jest.fn(async () => []),
       declineIncomingInvitation: jest.fn(async () => undefined),
     },
@@ -403,8 +402,8 @@ describe('FindMyCrew Phase 3 UI & Room Management Flows', () => {
     }
   });
 
-  it('renders Onboarding slides and supports skipping to Login', async () => {
-    const { getByText, getByLabelText } = await renderWithProviders(
+  it('renders Onboarding slides without Skip to sign in link and navigates to Login via existing account button', async () => {
+    const { getByText, queryByLabelText, queryByText } = await renderWithProviders(
       <OnboardingScreen
         navigation={createNavMock()}
         route={{ key: 'Onboarding', name: 'Onboarding' }}
@@ -414,7 +413,9 @@ describe('FindMyCrew Phase 3 UI & Room Management Flows', () => {
     expect(
       getByText('Stay close to the people you travel with.')
     ).toBeTruthy();
-    await fireEvent.press(getByLabelText('Skip onboarding'));
+    expect(queryByLabelText('Skip onboarding')).toBeNull();
+    expect(queryByText('Skip to sign in')).toBeNull();
+    await fireEvent.press(getByText('Sign in to existing account'));
     expect(mockReplace).toHaveBeenCalledWith('Login');
   });
 
@@ -430,7 +431,7 @@ describe('FindMyCrew Phase 3 UI & Room Management Flows', () => {
     expect(loginView.getByText('Email address is required.')).toBeTruthy();
 
     await fireEvent.changeText(
-      loginView.getByPlaceholderText('alex@findmycrew.app'),
+      loginView.getByPlaceholderText('Enter your email address'),
       'alex@findmycrew.app'
     );
     await fireEvent.changeText(
@@ -453,7 +454,7 @@ describe('FindMyCrew Phase 3 UI & Room Management Flows', () => {
     expect(regView.getByText('Full name is required.')).toBeTruthy();
   });
 
-  it('authenticates via Use Demo Account button and navigates to Home Dashboard', async () => {
+  it('does not render demo login button on LoginScreen', async () => {
     const loginView = await renderWithProviders(
       <LoginScreen
         navigation={createNavMock()}
@@ -461,12 +462,8 @@ describe('FindMyCrew Phase 3 UI & Room Management Flows', () => {
       />
     );
 
-    await fireEvent.press(loginView.getByTestId('demo-login-btn'));
-    await waitMs(350);
-
-    await waitFor(() => {
-      expect(mockReplace).toHaveBeenCalledWith('MainTabs');
-    });
+    expect(loginView.queryByTestId('demo-login-btn')).toBeNull();
+    expect(loginView.queryByText('Use Demo Account')).toBeNull();
   });
 
   it('loads real user rooms on Home Dashboard and RoomsListScreen', async () => {
@@ -639,10 +636,9 @@ describe('FindMyCrew Phase 3 UI & Room Management Flows', () => {
       expect(inviteView.getByText('Sam Rivera')).toBeTruthy();
     });
 
-    await fireEvent.press(inviteView.getByText('Generate New Code'));
-    await waitFor(() => {
-      expect(invitationApiService.createInvitation).toHaveBeenCalled();
-    });
+    expect(inviteView.queryByText('Revoke')).toBeNull();
+    expect(inviteView.queryByText('Generate New Code')).toBeNull();
+    expect(inviteView.queryByText('Max uses for new code:')).toBeNull();
   });
 
   it('renders Profile and Settings screens cleanly with Phase 5 GPS & sharing controls', async () => {

@@ -83,7 +83,46 @@ export type LocationBroadcastEventType =
   | 'MEMBER_OFFLINE'
   | 'MEMBER_LEFT_ROOM'
   | 'MEMBER_REMOVED'
-  | 'ROOM_DELETED';
+  | 'ROOM_DELETED'
+  | 'DESTINATION_UPDATED'
+  | 'DESTINATION_CLEARED';
+
+export type TravelMode = 'driving' | 'walking' | 'bicycling';
+
+export interface LatLngPoint {
+  latitude: number;
+  longitude: number;
+}
+
+export interface NavigationStep {
+  instruction: string;
+  maneuverType: string;
+  maneuverModifier?: string | null;
+  streetName?: string | null;
+  distanceMeters: number;
+  durationSeconds: number;
+  startLat: number;
+  startLng: number;
+  endLat: number;
+  endLng: number;
+}
+
+export interface MemberDestinationRoute {
+  routeId?: string;
+  routeIndex?: number;
+  summary?: string;
+  userId: string;
+  memberName: string;
+  color: string;
+  isSelected?: boolean;
+  isAlternative?: boolean;
+  travelMode?: TravelMode;
+  coordinates: LatLngPoint[];
+  steps?: NavigationStep[];
+  distanceMeters: number;
+  durationSeconds: number;
+  source: 'google' | 'osrm';
+}
 
 export type WebSocketConnectionState =
   | 'DISCONNECTED'
@@ -137,6 +176,18 @@ export interface RoomLocationSnapshotDto {
   liveMemberCount: number;
   serverTime: string;
   members: MemberLocationDto[];
+  activeDestination?: {
+    roomId: string;
+    sharedByUserId?: string | null;
+    sharedByName?: string | null;
+    placeId?: string | null;
+    name: string;
+    address?: string | null;
+    latitude: number;
+    longitude: number;
+    messageId?: string | null;
+    updatedAt: string;
+  } | null;
 }
 
 export interface LocationBroadcastEventDto {
@@ -144,6 +195,18 @@ export interface LocationBroadcastEventDto {
   roomId: string;
   userId: string | null;
   memberLocation: MemberLocationDto | null;
+  destination?: {
+    roomId: string;
+    sharedByUserId?: string | null;
+    sharedByName?: string | null;
+    placeId?: string | null;
+    name: string;
+    address?: string | null;
+    latitude: number;
+    longitude: number;
+    messageId?: string | null;
+    updatedAt: string;
+  } | null;
   eventTimestamp: string;
 }
 
@@ -206,6 +269,12 @@ export interface OfflineQueuedFix extends OfflineLocationPointRequestDto {
   createdAt: number;
 }
 
+export type AndroidBackgroundBatteryMode =
+  | 'UNRESTRICTED'
+  | 'OPTIMIZED_ALLOWED'
+  | 'POWER_SAVE'
+  | 'RESTRICTED';
+
 export interface NativeBackgroundSyncStatus {
   supported: boolean;
   platform: 'android' | 'ios' | 'web';
@@ -218,6 +287,12 @@ export interface NativeBackgroundSyncStatus {
   lastFixAt: number | null;
   lastSyncAt: number | null;
   batteryOptimizationIgnored: boolean;
+  backgroundRestricted?: boolean;
+  powerSaveMode?: boolean;
+  appStandbyBucket?: number;
+  batteryMode?: AndroidBackgroundBatteryMode;
+  oemAggressiveBatteryManagement?: boolean;
+  manufacturer?: string | null;
   browserLimitationNotice: string | null;
 }
 

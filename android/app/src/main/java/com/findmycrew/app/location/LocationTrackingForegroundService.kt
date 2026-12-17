@@ -24,6 +24,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.findmycrew.app.MainActivity
 import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.Granularity
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
@@ -73,37 +74,26 @@ class LocationTrackingForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                handleExplicitStopFromService()
-                return START_NOT_STICKY
-            }
-            ACTION_SYNC_NOW -> {
-                if (SyncConfigPreferences.isSharingEnabled(this) && hasLocationPermission()) {
-                    promoteToForeground(buildNotification())
-                    SyncConfigPreferences.setServiceRunning(this, true)
-                    ioExecutor.execute {
-                        OfflineLocationSyncHelper.syncBatchSynchronously(applicationContext)
-                        refreshNotificationStatus()
-                    }
-                    return START_STICKY
-                }
-                stopSelfSafely()
-                return START_NOT_STICKY
-            }
+        if (intent?.action == ACTION_STOP) {
+            handleExplicitStopFromService()
+            return START_NOT_STICKY
         }
 
         if (!hasLocationPermission()) {
             Log.w(TAG, "Cannot start ForegroundService without runtime location permission.")
+            OfflineLocationSyncWorker.enqueueNetworkSync(applicationContext)
             stopSelfSafely()
             return START_NOT_STICKY
         }
 
-        // Satisfy Android's startForeground() contract immediately whenever location permission
-        // is held, even if sharing was turned off right before onStartCommand executed.
-        promoteToForeground(buildNotification())
+        // Satisfy Android's startForeground() contract immediately with zero SQLite/network I/O
+        // so slow disk locks or connectivity checks can never trigger ForegroundServiceDidNotStartInTimeException.
+        promoteToForeground(buildImmediateNotification())
 
         if (!SyncConfigPreferences.isSharingEnabled(this)) {
+            if (intent?.action == ACTION_SYNC_NOW) {
+                OfflineLocationSyncWorker.enqueueNetworkSync(applicationContext)
+            }
             stopSelfSafely()
             return START_NOT_STICKY
         }
@@ -129,25 +119,29 @@ class LocationTrackingForegroundService : Service() {
         // Preserve offline-to-online sync guarantee even if the OS or OEM stops the task
         OfflineLocationSyncWorker.enqueueNetworkSync(applicationContext)
 
-        // Best-effort service restart nudge when swiped from Recent Apps (within OS limits)
-        try {
-            val restartIntent = Intent(applicationContext, LocationTrackingForegroundService::class.java).apply {
-                action = ACTION_START
+        // On Android 12+ (API 31+), scheduling a background PendingIntent.getForegroundService
+        // can fail with ForegroundServiceStartNotAllowedException / DidNotStartInTimeException;
+        // START_STICKY + WorkManager handle recovery cleanly without background alarm starts.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            try {
+                val restartIntent = Intent(applicationContext, LocationTrackingForegroundService::class.java).apply {
+                    action = ACTION_START
+                }
+                val pendingFlags = PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                val restartPendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    PendingIntent.getForegroundService(applicationContext, REQUEST_CODE_RESTART, restartIntent, pendingFlags)
+                } else {
+                    PendingIntent.getService(applicationContext, REQUEST_CODE_RESTART, restartIntent, pendingFlags)
+                }
+                val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                alarmManager?.set(
+                    AlarmManager.ELAPSED_REALTIME,
+                    SystemClock.elapsedRealtime() + 1_200L,
+                    restartPendingIntent
+                )
+            } catch (e: Exception) {
+                Log.d(TAG, "Recent Apps restart nudge not permitted by OS: ${e.message}")
             }
-            val pendingFlags = PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
-            val restartPendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                PendingIntent.getForegroundService(applicationContext, REQUEST_CODE_RESTART, restartIntent, pendingFlags)
-            } else {
-                PendingIntent.getService(applicationContext, REQUEST_CODE_RESTART, restartIntent, pendingFlags)
-            }
-            val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-            alarmManager?.set(
-                AlarmManager.ELAPSED_REALTIME,
-                SystemClock.elapsedRealtime() + 1_200L,
-                restartPendingIntent
-            )
-        } catch (e: Exception) {
-            Log.d(TAG, "Recent Apps restart nudge not permitted by OS: ${e.message}")
         }
     }
 
@@ -227,7 +221,27 @@ class LocationTrackingForegroundService : Service() {
         nm.notify(NOTIFICATION_ID, buildNotification())
     }
 
+    private fun buildImmediateNotification(): Notification {
+        return createNotificationWithText("Sharing live GPS location with authorized crew members")
+    }
+
     private fun buildNotification(): Notification {
+        val pendingCount = OfflineLocationDatabaseHelper.getInstance(this).getPendingCount()
+        val isOnline = OfflineLocationSyncHelper.isNetworkAvailable(this)
+        val contentText = when {
+            !isOnline && pendingCount > 0 ->
+                "Offline GPS active • $pendingCount location fix(es) buffered for auto-sync"
+            !isOnline ->
+                "Offline GPS active • Saving fixes locally until connection returns"
+            pendingCount > 0 ->
+                "Sharing active • Syncing $pendingCount buffered GPS fix(es)..."
+            else ->
+                "Sharing live GPS location with authorized crew members"
+        }
+        return createNotificationWithText(contentText)
+    }
+
+    private fun createNotificationWithText(contentText: String): Notification {
         val openAppIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -247,19 +261,6 @@ class LocationTrackingForegroundService : Service() {
             stopIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
-        val pendingCount = OfflineLocationDatabaseHelper.getInstance(this).getPendingCount()
-        val isOnline = OfflineLocationSyncHelper.isNetworkAvailable(this)
-        val contentText = when {
-            !isOnline && pendingCount > 0 ->
-                "Offline GPS active • $pendingCount location fix(es) buffered for auto-sync"
-            !isOnline ->
-                "Offline GPS active • Saving fixes locally until connection returns"
-            pendingCount > 0 ->
-                "Sharing active • Syncing $pendingCount buffered GPS fix(es)..."
-            else ->
-                "Sharing live GPS location with authorized crew members"
-        }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
@@ -290,8 +291,9 @@ class LocationTrackingForegroundService : Service() {
         val minDistanceMeters = SyncConfigPreferences.getDistanceMeters(this)
 
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMs)
-            .setMinUpdateIntervalMillis((intervalMs / 2L).coerceAtLeast(2_000L))
-            .setMaxUpdateDelayMillis(intervalMs * 2L)
+            .setGranularity(Granularity.GRANULARITY_FINE)
+            .setMinUpdateIntervalMillis(intervalMs.coerceAtLeast(3_000L))
+            .setMaxUpdateDelayMillis((intervalMs * 2L).coerceAtLeast(5_000L))
             .setMinUpdateDistanceMeters(minDistanceMeters)
             .setWaitForAccurateLocation(false)
             .build()
@@ -354,6 +356,18 @@ class LocationTrackingForegroundService : Service() {
         val distance = prev.distanceTo(location)
         val minDist = SyncConfigPreferences.getDistanceMeters(this)
         val maxInterval = SyncConfigPreferences.getIntervalMs(this)
+        // Reject transient coarse Wi-Fi/cell spikes (>180m) from overwriting a recent high-accuracy GPS fix
+        // unless enough time has elapsed for a genuinely new reading.
+        if (
+            prev.hasAccuracy() &&
+            location.hasAccuracy() &&
+            prev.accuracy <= 35f &&
+            location.accuracy > 180f &&
+            location.accuracy > prev.accuracy * 3f &&
+            elapsedMs < 35_000L
+        ) {
+            return false
+        }
         return distance >= minDist || elapsedMs >= maxInterval
     }
 
@@ -395,7 +409,7 @@ class LocationTrackingForegroundService : Service() {
         private const val REQUEST_CODE_OPEN = 1001
         private const val REQUEST_CODE_STOP = 1002
         private const val REQUEST_CODE_RESTART = 1003
-        private const val HEARTBEAT_CHECK_MS = 45_000L
+        private const val HEARTBEAT_CHECK_MS = 25_000L
 
         @JvmStatic
         fun hasLocationPermission(context: Context): Boolean {

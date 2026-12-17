@@ -24,6 +24,7 @@ import { LiveMapScreen } from '../screens/Map/LiveMapScreen';
 import { LoginScreen } from '../screens/Auth/LoginScreen';
 import { HomeScreen } from '../screens/Home/HomeScreen';
 import { chatApiService } from '../services/api/chatApi';
+import { chatStateStorage } from '../services/storage/chatStateStorage';
 import { themeStorage } from '../services/storage/themeStorage';
 import { tokenStorage } from '../services/storage/tokenStorage';
 import { DARK_MAP_STYLE } from '../theme';
@@ -37,7 +38,14 @@ import {
 const mockStackNavigate = jest.fn();
 const mockStackGoBack = jest.fn();
 
-const mockChatCallbacks = new Map<string, (event: RoomChatEvent) => void>();
+const mockChatListenerSets = new Map<string, Set<(event: RoomChatEvent) => void>>();
+const mockChatCallbacks = {
+  get: (roomId: string) => (event: RoomChatEvent) => {
+    mockChatListenerSets.get(roomId)?.forEach((fn) => fn(event));
+  },
+  has: (roomId: string) => (mockChatListenerSets.get(roomId)?.size ?? 0) > 0,
+  clear: () => mockChatListenerSets.clear(),
+};
 const mockConnStateListeners = new Set<(state: string) => void>();
 
 let mockWsConnected = false;
@@ -72,11 +80,14 @@ jest.mock('../services/websocket/locationWebSocketClient', () => ({
     subscribeRoomLocations: jest.fn(() => jest.fn()),
     subscribeRoomChat: jest.fn(
       (roomId: string, cb: (event: RoomChatEvent) => void) => {
-        mockChatCallbacks.set(roomId, cb);
+        let listeners = mockChatListenerSets.get(roomId);
+        if (!listeners) {
+          listeners = new Set();
+          mockChatListenerSets.set(roomId, listeners);
+        }
+        listeners.add(cb);
         return () => {
-          if (mockChatCallbacks.get(roomId) === cb) {
-            mockChatCallbacks.delete(roomId);
-          }
+          listeners?.delete(cb);
         };
       }
     ),
@@ -502,11 +513,12 @@ beforeEach(async () => {
 
   await tokenStorage.saveToken('phase9-jwt-token');
   await themeStorage.clearThemePreferenceForTest();
+  await chatStateStorage.clearUserChatState('usr-a');
 });
 
 describe('Phase 9 – Bottom Navigation, Group Chat, Room Members & Dark Theme', () => {
-  it('places Chat exactly in the center of the 5 bottom navigation tabs and switches screens smoothly', async () => {
-    const { getAllByRole, getByText } = await render(
+  it('places Chat exactly in the center of the 5 floating bottom navigation tabs and switches screens smoothly', async () => {
+    const { getAllByRole, getByTestId, getByText, queryByText } = await render(
       <TestProviders>
         <NavigationContainer>
           <MainTabsNavigator />
@@ -515,7 +527,8 @@ describe('Phase 9 – Bottom Navigation, Group Chat, Room Members & Dark Theme',
     );
 
     await waitFor(() => {
-      expect(getByText('Chat')).toBeTruthy();
+      expect(getByTestId('floating-tab-pill')).toBeTruthy();
+      expect(getByTestId('tab-btn-chat')).toBeTruthy();
     });
 
     const tabButtons = getAllByRole('button').filter((node) => {
@@ -523,16 +536,23 @@ describe('Phase 9 – Bottom Navigation, Group Chat, Room Members & Dark Theme',
       return /tab,\s*\d+\s*of\s*5/.test(String(label));
     });
 
-    // Verify exact order: Home, Rooms, Chat (center index 2), Map, Profile
-    const tabOrderLabels = ['Home', 'Rooms', 'Chat', 'Map', 'Profile'];
-    tabOrderLabels.forEach((title) => expect(getByText(title)).toBeTruthy());
+    // Verify icon-only Instagram-style floating pill with exact tab order & accessible labels:
+    // Home (0), Rooms (1), Chat (center index 2), Map (3), Profile (4)
+    expect(queryByText('Home')).toBeNull();
+    expect(queryByText('Rooms')).toBeNull();
+    expect(queryByText('Chat')).toBeNull();
+    expect(queryByText('Profile')).toBeNull();
     expect(tabButtons.length).toBe(5);
     const labels = tabButtons.map((n) => String(n.props.accessibilityLabel));
+    expect(labels[0]).toContain('Home');
+    expect(labels[1]).toContain('Rooms');
     expect(labels[2]).toContain('Chat');
+    expect(labels[3]).toContain('Map');
+    expect(labels[4]).toContain('Profile');
 
     // Tap center Chat tab to open Crew Chats home screen
     await act(async () => {
-      fireEvent.press(getByText('Chat'));
+      fireEvent.press(getByTestId('tab-btn-chat'));
     });
     await waitFor(() => {
       expect(getByText('Crew Chats')).toBeTruthy();

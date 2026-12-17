@@ -82,7 +82,7 @@ const createStyles = (theme: AppTheme) =>
     },
     scrollContent: {
       flexGrow: 1,
-      paddingBottom: spacing.xl,
+      paddingBottom: 112,
     },
     responsiveColumn: {
       width: '100%',

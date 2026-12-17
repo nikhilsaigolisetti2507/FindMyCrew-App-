@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   Modal,
   RefreshControl,
   StyleSheet,
@@ -20,6 +19,7 @@ import {
   MemberCard,
   MockBanner,
   PrimaryButton,
+  RoomDetailsSkeleton,
   ScreenContainer,
   SecondaryButton,
   StatCard,
@@ -27,7 +27,7 @@ import {
 } from '../../components';
 import { AppTheme, radius, spacing } from '../../theme';
 import { useTheme } from '../../context/ThemeContext';
-import { RoomMember, RootStackParamList } from '../../types';
+import { EMPTY_USER_PROFILE, RoomMember, RootStackParamList } from '../../types';
 import {
   useAuth,
   useCrew,
@@ -37,7 +37,6 @@ import {
   useToast,
 } from '../../hooks';
 import { getApiErrorBannerTitle, toMapLocation } from '../../services';
-import { MOCK_CURRENT_USER } from '../../mock';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RoomDetails'>;
 
@@ -52,7 +51,6 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
     fetchRoomDetails,
     leaveRoom,
     deleteRoom,
-    regenerateRoomInviteCode,
     toggleRoomLocationSharing,
     removeMember,
     updateMemberRole,
@@ -73,11 +71,10 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
   const [settingsSheetOpen, setSettingsSheetOpen] = useState(false);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
-  const [confirmRegenOpen, setConfirmRegenOpen] = useState(false);
   const [selectedMember, setSelectedMember] = useState<RoomMember | null>(null);
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
 
-  const activeUser = user ?? MOCK_CURRENT_USER;
+  const activeUser = user ?? EMPTY_USER_PROFILE;
   const room = getRoomById(roomId);
   const rawMembers = getRoomMembers(roomId);
 
@@ -103,6 +100,7 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         if (m.userId === activeUser.id) {
           return {
             ...m,
+            online: true,
             isSharingLocation: isSharingEnabled,
             presenceStatus: isSharingEnabled ? ('ONLINE' as const) : ('SHARING_DISABLED' as const),
             locationStatus: isSharingEnabled
@@ -117,6 +115,7 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         if (!synced) return m;
         return {
           ...m,
+          online: synced.isOnline,
           presenceStatus: synced.presenceStatus,
           locationStatus: synced.locationStatus,
           isSharingLocation: synced.isSharingLocation,
@@ -163,10 +162,7 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
     return (
       <ScreenContainer>
         <AppHeader title="Room Details" />
-        <View style={{ paddingVertical: spacing.xxl, alignItems: 'center', gap: spacing.sm }}>
-          <ActivityIndicator size="small" color={theme.colors.accentSecondary} />
-          <Text style={styles.sectionHint}>Loading room details and members...</Text>
-        </View>
+        <RoomDetailsSkeleton />
       </ScreenContainer>
     );
   }
@@ -242,23 +238,6 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
       const title = getApiErrorBannerTitle(err, 'Room Privacy Update Failed');
       const msg =
         err instanceof Error ? err.message : 'Unable to update room privacy setting.';
-      showToast(title, msg, 'error');
-    }
-  };
-
-  const handleRegenerateInviteConfirmed = async () => {
-    setConfirmRegenOpen(false);
-    try {
-      const updated = await regenerateRoomInviteCode(room.id);
-      showToast(
-        'Invite Code Regenerated',
-        `New room code is ${updated.inviteCode}. Previous code has been revoked.`,
-        'success'
-      );
-    } catch (err) {
-      const title = getApiErrorBannerTitle(err, 'Regenerate Failed');
-      const msg =
-        err instanceof Error ? err.message : 'Unable to regenerate room invite code.';
       showToast(title, msg, 'error');
     }
   };
@@ -617,19 +596,6 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
                     />
                   </View>
 
-                  {isAdmin ? (
-                    <SecondaryButton
-                      title="Regenerate Invite Code"
-                      icon="refresh-outline"
-                      variant="outline"
-                      disabled={isBusy}
-                      onPress={() => {
-                        setSettingsSheetOpen(false);
-                        setConfirmRegenOpen(true);
-                      }}
-                    />
-                  ) : null}
-
                   <SecondaryButton
                     title="Share Invitation Link"
                     icon="share-social-outline"
@@ -671,16 +637,6 @@ export const RoomDetailsScreen: React.FC<Props> = ({ navigation, route }) => {
         icon="exit-outline"
         onConfirm={handleLeaveConfirmed}
         onCancel={() => setConfirmLeaveOpen(false)}
-      />
-
-      <ConfirmModal
-        visible={confirmRegenOpen}
-        title="Regenerate Invite Code?"
-        message={`This will revoke "${room.inviteCode}" immediately and issue a brand new invite code for "${room.name}".`}
-        confirmLabel="Regenerate Code"
-        icon="refresh-outline"
-        onCancel={() => setConfirmRegenOpen(false)}
-        onConfirm={handleRegenerateInviteConfirmed}
       />
 
       <ConfirmModal

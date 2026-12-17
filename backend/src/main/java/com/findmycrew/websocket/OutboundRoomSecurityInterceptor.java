@@ -22,6 +22,9 @@ public class OutboundRoomSecurityInterceptor implements ChannelInterceptor {
     private static final Pattern ROOM_TOPIC_PATTERN = Pattern.compile(
         "^/topic/rooms/([0-9a-fA-F-]{36})/(locations|chat)$"
     );
+    private static final Pattern USER_SESSION_TOPIC_PATTERN = Pattern.compile(
+        "^/topic/users/([0-9a-fA-F-]{36})/(session|notifications)$"
+    );
 
     private final WebSocketSessionRegistry sessionRegistry;
 
@@ -44,6 +47,19 @@ public class OutboundRoomSecurityInterceptor implements ChannelInterceptor {
 
         String destination = accessor.getDestination();
         if (destination == null) {
+            return message;
+        }
+
+        Matcher userMatcher = USER_SESSION_TOPIC_PATTERN.matcher(destination);
+        if (userMatcher.matches()) {
+            try {
+                UUID targetUserId = UUID.fromString(userMatcher.group(1));
+                if (!sessionRegistry.isSessionOwnedByUser(accessor.getSessionId(), targetUserId)) {
+                    return null;
+                }
+            } catch (IllegalArgumentException ex) {
+                return null;
+            }
             return message;
         }
 

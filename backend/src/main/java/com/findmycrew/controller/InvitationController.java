@@ -81,6 +81,14 @@ public class InvitationController {
         return ResponseEntity.ok(details);
     }
 
+    @PostMapping("/rooms/join-by-qr")
+    public ResponseEntity<RoomDetailsDto> joinByQr(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @Valid @RequestBody JoinRoomRequest request
+    ) {
+        return joinByCode(principal, request);
+    }
+
     @GetMapping("/invitations/incoming")
     public ResponseEntity<List<RoomInvitationDto>> listIncomingInvitations(
         @AuthenticationPrincipal UserPrincipal principal

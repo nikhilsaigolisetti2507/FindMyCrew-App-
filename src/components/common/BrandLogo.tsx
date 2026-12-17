@@ -1,47 +1,77 @@
 import React, { useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import { AppTheme, radius, spacing } from '../../theme';
 import { useTheme } from '../../context/ThemeContext';
 import { APP_INFO } from '../../constants';
 
+const FINDMYCREW_APP_ICON = require('../../../assets/icon.png');
+
 interface BrandLogoProps {
   size?: 'sm' | 'md' | 'lg';
+  layout?: 'vertical' | 'inline';
   showText?: boolean;
   showTagline?: boolean;
+  testID?: string;
 }
 
 export const BrandLogo: React.FC<BrandLogoProps> = ({
   size = 'md',
+  layout = 'vertical',
   showText = true,
   showTagline = false,
+  testID,
 }) => {
-  const { theme, colors } = useTheme();
+  const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
 
-  const boxSize = size === 'lg' ? 80 : size === 'sm' ? 32 : 52;
-  const iconSize = size === 'lg' ? 36 : size === 'sm' ? 16 : 24;
+  const boxSize =
+    size === 'lg' ? 84 : size === 'sm' ? (layout === 'inline' ? 28 : 32) : 52;
+  const badgeRadius =
+    size === 'lg' ? radius.xl : size === 'sm' ? radius.sm : radius.md;
 
   return (
-    <View style={styles.container}>
+    <View
+      testID={testID}
+      style={[styles.container, layout === 'inline' && styles.inlineContainer]}
+    >
       <View
         style={[
           styles.badge,
           {
             width: boxSize,
             height: boxSize,
-            borderRadius: size === 'lg' ? radius.xl : size === 'sm' ? radius.sm : radius.md,
+            borderRadius: badgeRadius,
           },
         ]}
       >
-        <Ionicons name="location-sharp" size={iconSize} color={colors.onPrimary} />
+        <Image
+          source={FINDMYCREW_APP_ICON}
+          resizeMode="contain"
+          accessibilityRole="image"
+          accessibilityLabel="FindMyCrew app logo"
+          testID={testID ? `${testID}-image` : 'brand-logo-image'}
+          style={{
+            width: boxSize,
+            height: boxSize,
+            borderRadius: badgeRadius,
+          }}
+        />
       </View>
       {showText ? (
-        <View style={size === 'lg' ? styles.textCenter : styles.textRow}>
+        <View
+          style={
+            layout === 'inline'
+              ? styles.textInline
+              : size === 'lg'
+              ? styles.textCenter
+              : styles.textRow
+          }
+        >
           <Text
             style={[
               styles.brandName,
               size === 'sm' && styles.brandNameSmall,
+              layout === 'inline' && styles.brandNameInline,
               size === 'lg' && styles.brandNameLarge,
             ]}
           >
@@ -62,34 +92,17 @@ const createStyles = (theme: AppTheme) =>
       alignItems: 'center',
       flexDirection: 'column',
     },
+    inlineContainer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
     badge: {
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: theme.colors.accentPrimary,
-      position: 'relative',
-    },
-    dot: {
-      position: 'absolute',
-      top: 7,
-      right: 7,
-      width: 8,
-      height: 8,
-      borderRadius: radius.full,
-      backgroundColor: theme.colors.accentOrange,
-      borderWidth: 2,
-      borderColor: theme.colors.accentPrimary,
-    },
-    dotSmall: {
-      top: 4,
-      right: 4,
-      width: 6,
-      height: 6,
-    },
-    dotLarge: {
-      top: 12,
-      right: 12,
-      width: 11,
-      height: 11,
+      overflow: 'hidden',
+      borderWidth: 1,
+      borderColor: theme.colors.borderSubtle,
     },
     textCenter: {
       alignItems: 'center',
@@ -99,6 +112,9 @@ const createStyles = (theme: AppTheme) =>
       alignItems: 'center',
       marginTop: spacing.xs,
     },
+    textInline: {
+      alignItems: 'flex-start',
+    },
     brandName: {
       fontSize: 22,
       fontWeight: '700',
@@ -107,6 +123,9 @@ const createStyles = (theme: AppTheme) =>
     },
     brandNameSmall: {
       fontSize: 16,
+    },
+    brandNameInline: {
+      fontSize: 15,
     },
     brandNameLarge: {
       fontSize: 28,

@@ -20,15 +20,43 @@ spring:
           batch_size: 25
         order_inserts: true
         order_updates: true
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_APP_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+            required: true
+          connectiontimeout: 15000
+          timeout: 15000
+          writetimeout: 15000
+          ssl:
+            protocols: TLSv1.2 TLSv1.3
+            trust: ${MAIL_HOST:smtp.gmail.com}
 
 server:
   forward-headers-strategy: framework
 
 app:
+  version: ${APP_PUBLIC_VERSION:2.4.0}
+  download:
+    android-apk-path: ${ANDROID_APK_PATH:}
+    android-apk-filename: ${ANDROID_APK_FILENAME:FindMyCrew.apk}
   jwt:
     secret: ${JWT_SECRET}
     expiration-ms: ${JWT_EXPIRATION_MS:900000}
     refresh-expiration-ms: ${JWT_REFRESH_EXPIRATION_MS:2592000000}
+  auth:
+    reset-password-url: ${FRONTEND_RESET_PASSWORD_URL:https://findmycrew.app/reset-password}
+    reset-token-expiry-minutes: ${RESET_TOKEN_EXPIRY_MINUTES:30}
+    expose-dev-reset-token: false
+  mail:
+    from: ${MAIL_FROM:}
   demo:
     enabled: false
   notifications:

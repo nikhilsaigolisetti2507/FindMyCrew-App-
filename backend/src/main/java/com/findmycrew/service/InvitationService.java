@@ -28,6 +28,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -45,6 +46,14 @@ public class InvitationService {
     private final InviteCodeGenerator inviteCodeGenerator;
     private final NotificationService notificationService;
     private final RoomActivityService roomActivityService;
+    private int maxMembersPerRoom = 25;
+
+    @Value("${app.rooms.max-members:25}")
+    public void setMaxMembersPerRoom(int maxMembersPerRoom) {
+        if (maxMembersPerRoom > 0) {
+            this.maxMembersPerRoom = maxMembersPerRoom;
+        }
+    }
 
     public InvitationService(
         RoomInvitationRepository invitationRepository,
@@ -74,7 +83,7 @@ public class InvitationService {
         UUID requesterId,
         CreateInvitationRequest request
     ) {
-        Room room = roomService.requireActiveRoom(roomId);
+        Room room = roomService.requireActiveRoomForUpdate(roomId);
         RoomMember requesterMember = roomService.requireAdminMembership(roomId, requesterId);
 
         User invitedUser = null;
@@ -90,6 +99,18 @@ public class InvitationService {
                     "ALREADY_MEMBER",
                     invitedUser.getFullName() + " is already a member of this room."
                 );
+            }
+        }
+
+        if (invitedUser == null) {
+            List<RoomInvitation> previousOpenInvites =
+                invitationRepository.findActiveOpenRoomInvitationsForUpdate(roomId);
+            for (RoomInvitation prev : previousOpenInvites) {
+                prev.setStatus(InvitationStatus.REVOKED);
+            }
+            if (!previousOpenInvites.isEmpty()) {
+                invitationRepository.saveAll(previousOpenInvites);
+                invitationRepository.flush();
             }
         }
 
@@ -112,9 +133,7 @@ public class InvitationService {
 
         RoomInvitation saved = invitationRepository.save(invitation);
 
-        boolean shouldRotateRoomCode = invitedUser == null
-            && (request == null || !Boolean.FALSE.equals(request.rotateRoomCode()));
-        if (shouldRotateRoomCode) {
+        if (invitedUser == null) {
             room.setInviteCode(code);
             roomRepository.save(room);
         }
@@ -134,10 +153,16 @@ public class InvitationService {
 
     @Transactional(readOnly = true)
     public List<RoomInvitationDto> listRoomInvitations(UUID roomId, UUID requesterId) {
-        roomService.requireActiveRoom(roomId);
+        Room room = roomService.requireActiveRoom(roomId);
         roomService.requireActiveMembership(roomId, requesterId);
 
+        Instant now = Instant.now();
         return invitationRepository.findAllByRoomIdWithUsers(roomId).stream()
+            .filter(inv -> inv.getStatus() == InvitationStatus.ACTIVE)
+            .filter(inv -> inv.getExpiresAt().isAfter(now))
+            .filter(inv -> inv.getMaxUses() == null || inv.getUsageCount() < inv.getMaxUses())
+            .filter(inv -> inv.getInvitedUser() != null
+                || inv.getInvitationCode().equalsIgnoreCase(room.getInviteCode()))
             .map(RoomInvitationDto::from)
             .toList();
     }
@@ -178,6 +203,22 @@ public class InvitationService {
             throw new BadRequestException("INVALID_INVITATION_CODE", "Invitation code is required.");
         }
 
+        UUID lockedRoomId = invitationRepository
+            .findRoomIdByInvitationCode(normalizedCode)
+            .orElseThrow(() -> new BadRequestException(
+                "INVALID_INVITATION_CODE",
+                "Invalid invitation code. Verify the code and try again."
+            ));
+
+        Room room = roomRepository.findByIdForUpdate(lockedRoomId)
+            .orElseThrow(() -> new BadRequestException(
+                "INVALID_INVITATION_CODE",
+                "Invalid invitation code. Verify the code and try again."
+            ));
+        if (!room.isActive()) {
+            throw new BadRequestException("ROOM_INACTIVE", "This room is no longer active.");
+        }
+
         RoomInvitation invitation = invitationRepository
             .findByInvitationCodeForUpdate(normalizedCode)
             .orElseThrow(() -> new BadRequestException(
@@ -185,15 +226,16 @@ public class InvitationService {
                 "Invalid invitation code. Verify the code and try again."
             ));
 
-        Room room = invitation.getRoom();
-        if (!room.isActive()) {
-            throw new BadRequestException("ROOM_INACTIVE", "This room is no longer active.");
-        }
-
-        if (invitation.getStatus() == InvitationStatus.REVOKED) {
+        boolean supersededOpenCode = invitation.getInvitedUser() == null
+            && !normalizedCode.equalsIgnoreCase(room.getInviteCode());
+        if (invitation.getStatus() == InvitationStatus.REVOKED || supersededOpenCode) {
+            if (invitation.getStatus() == InvitationStatus.ACTIVE) {
+                invitation.setStatus(InvitationStatus.REVOKED);
+                invitationRepository.save(invitation);
+            }
             throw new BadRequestException(
                 "INVITATION_REVOKED",
-                "This invitation code has been revoked by a room administrator."
+                "This invitation code has been revoked or replaced by a newer code."
             );
         }
 
@@ -257,6 +299,12 @@ public class InvitationService {
             room.getId(),
             MembershipStatus.ACTIVE
         );
+        if (currentCount >= maxMembersPerRoom) {
+            throw new ConflictException(
+                "ROOM_MEMBER_LIMIT_REACHED",
+                "This room has reached its maximum limit of " + maxMembersPerRoom + " active members."
+            );
+        }
         String assignedColor = RoomService.MARKER_PALETTE.get(
             currentCount % RoomService.MARKER_PALETTE.size()
         );
@@ -361,6 +409,12 @@ public class InvitationService {
             roomId,
             MembershipStatus.ACTIVE
         );
+        if (currentCount >= maxMembersPerRoom) {
+            throw new ConflictException(
+                "ROOM_MEMBER_LIMIT_REACHED",
+                "This room has reached its maximum limit of " + maxMembersPerRoom + " active members."
+            );
+        }
         String assignedColor = RoomService.MARKER_PALETTE.get(
             currentCount % RoomService.MARKER_PALETTE.size()
         );

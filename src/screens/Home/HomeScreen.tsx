@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   RefreshControl,
   StyleSheet,
   Switch,
@@ -15,6 +14,8 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   Avatar,
   EmptyState,
+  HomeScreenSkeleton,
+  MemberRowsSkeleton,
   MockBanner,
   ScreenContainer,
   SecondaryButton,
@@ -22,7 +23,7 @@ import {
 } from '../../components';
 import { AppTheme, radius, spacing } from '../../theme';
 import { useTheme } from '../../context/ThemeContext';
-import { MainTabParamList, RootStackParamList } from '../../types';
+import { EMPTY_USER_PROFILE, MainTabParamList, RootStackParamList } from '../../types';
 import {
   useAuth,
   useCrew,
@@ -31,7 +32,6 @@ import {
   useToast,
 } from '../../hooks';
 import { getApiErrorBannerTitle } from '../../services';
-import { MOCK_CURRENT_USER } from '../../mock';
 import { formatAccuracy, formatRelativeTime } from '../../utils';
 
 type HomeNavProp = CompositeNavigationProp<
@@ -70,6 +70,7 @@ export const HomeScreen: React.FC = () => {
     recentActivity,
     unreadNotificationCount,
     isLoadingRooms,
+    isLoadingActivity,
     roomsError,
     refreshRooms,
     refreshNotifications,
@@ -86,7 +87,7 @@ export const HomeScreen: React.FC = () => {
 
   const [refreshing, setRefreshing] = useState(false);
 
-  const activeUser = user ?? MOCK_CURRENT_USER;
+  const activeUser = user ?? EMPTY_USER_PROFILE;
   const firstName = activeUser.fullName.trim().split(/\s+/)[0] || 'Crew';
   const liveCrewCount = Math.max(
     currentlySharingCount,
@@ -119,12 +120,14 @@ export const HomeScreen: React.FC = () => {
       }
       await startLocationSharing();
     } else {
-      await stopLocationSharing();
-      showToast(
-        'Location Sharing Paused',
-        'Your pin is now hidden from all rooms.',
-        'info'
-      );
+      const stopped = await stopLocationSharing();
+      if (stopped) {
+        showToast(
+          'Location Sharing Paused',
+          'Your pin is now hidden from all rooms.',
+          'info'
+        );
+      }
     }
   };
 
@@ -275,12 +278,23 @@ export const HomeScreen: React.FC = () => {
       </View>
 
       {roomsError ? (
-        <MockBanner
-          title={getApiErrorBannerTitle(roomsError, 'Room Sync Error')}
-          tone="warning"
-          message={roomsError.message}
-          style={styles.banner}
-        />
+        <View style={styles.errorWrap}>
+          <MockBanner
+            title={getApiErrorBannerTitle(roomsError, 'Room Sync Error')}
+            tone="warning"
+            message={roomsError.message}
+            style={styles.banner}
+          />
+          {rooms.length === 0 ? (
+            <SecondaryButton
+              title="Retry"
+              icon="refresh-outline"
+              variant="outline"
+              onPress={handleRefresh}
+              testID="home-retry-rooms-btn"
+            />
+          ) : null}
+        </View>
       ) : null}
 
       {/* Active Crew Rooms */}
@@ -296,10 +310,7 @@ export const HomeScreen: React.FC = () => {
         </View>
 
         {isLoadingRooms && rooms.length === 0 ? (
-          <View style={styles.loadingCard}>
-            <ActivityIndicator size="small" color={theme.colors.accentPrimary} />
-            <Text style={styles.loadingText}>Syncing your crew rooms...</Text>
-          </View>
+          <HomeScreenSkeleton />
         ) : rooms.length === 0 ? (
           <EmptyState
             icon="compass-outline"
@@ -372,7 +383,9 @@ export const HomeScreen: React.FC = () => {
           ) : null}
         </View>
 
-        {recentActivity.length === 0 ? (
+        {isLoadingActivity && recentActivity.length === 0 ? (
+          <MemberRowsSkeleton count={2} testID="home-activity-skeleton" />
+        ) : recentActivity.length === 0 ? (
           <View style={styles.emptyActivityBox}>
             <Text style={styles.emptyActivityText}>
               Room arrivals, meetup pins, and sharing updates appear here as your
@@ -551,6 +564,10 @@ const createStyles = (theme: AppTheme) =>
       color: theme.colors.onSecondary,
     },
     banner: {
+      marginBottom: spacing.xs,
+    },
+    errorWrap: {
+      gap: spacing.xs,
       marginBottom: spacing.md,
     },
     sectionBlock: {

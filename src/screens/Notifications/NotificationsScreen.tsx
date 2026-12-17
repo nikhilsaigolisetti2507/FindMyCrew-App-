@@ -11,7 +11,10 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   EmptyState,
   IconButton,
+  MockBanner,
+  NotificationsSkeleton,
   ScreenContainer,
+  SecondaryButton,
   StatusBadge,
 } from '../../components';
 import { AppTheme, radius, spacing } from '../../theme';
@@ -28,6 +31,12 @@ function getNotificationIcon(item: NotificationItem): {
 } {
   if (item.eventType === 'LOW_SIGNAL_ALERT') {
     return { name: 'battery-dead-outline', isUrgent: true };
+  }
+  if (item.eventType === 'CHAT_IMAGE') {
+    return { name: 'image-outline' };
+  }
+  if (item.eventType === 'CHAT_MESSAGE' || item.type === 'CHAT') {
+    return { name: 'chatbubble-ellipses-outline' };
   }
   if (item.eventType === 'JOIN_REQUEST' || item.eventType === 'ROOM_INVITATION' || item.type === 'INVITE') {
     return { name: 'person-add-outline' };
@@ -48,6 +57,8 @@ export const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
     notifications,
     unreadNotificationCount,
     invitations,
+    isLoadingNotifications,
+    notificationsError,
     refreshNotifications,
     markNotificationRead,
     markAllNotificationsRead,
@@ -72,7 +83,15 @@ export const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
   const handleNotificationPress = async (item: NotificationItem) => {
     await markNotificationRead(item.id);
     if (item.relatedRoomId) {
-      navigation.navigate('RoomDetails', { roomId: item.relatedRoomId });
+      if (
+        item.type === 'CHAT' ||
+        item.eventType === 'CHAT_MESSAGE' ||
+        item.eventType === 'CHAT_IMAGE'
+      ) {
+        navigation.navigate('RoomChat', { roomId: item.relatedRoomId });
+      } else {
+        navigation.navigate('RoomDetails', { roomId: item.relatedRoomId });
+      }
     }
   };
 
@@ -167,7 +186,26 @@ export const NotificationsScreen: React.FC<Props> = ({ navigation }) => {
         ) : null}
       </View>
 
-      {notifications.length === 0 ? (
+      {notificationsError ? (
+        <View style={{ gap: spacing.xs, marginBottom: spacing.sm }}>
+          <MockBanner
+            tone="warning"
+            title="Unable to Sync Notifications"
+            message={notificationsError}
+          />
+          <SecondaryButton
+            title="Retry"
+            icon="refresh-outline"
+            variant="outline"
+            onPress={() => refreshNotifications()}
+            testID="notifications-retry-btn"
+          />
+        </View>
+      ) : null}
+
+      {isLoadingNotifications && notifications.length === 0 ? (
+        <NotificationsSkeleton />
+      ) : notifications.length === 0 ? (
         <EmptyState
           icon="notifications-outline"
           title="All caught up"

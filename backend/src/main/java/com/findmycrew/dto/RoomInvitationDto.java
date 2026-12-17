@@ -14,12 +14,55 @@ public record RoomInvitationDto(
     String invitedByName,
     String invitedUserId,
     String invitationCode,
+    String qrPayload,
     String status,
     Instant expiresAt,
     Instant createdAt,
     Integer maxUses,
     int usageCount
 ) {
+
+    public RoomInvitationDto(
+        String id,
+        String roomId,
+        String roomName,
+        String roomIconName,
+        String roomAccentColor,
+        String invitedByUserId,
+        String invitedByName,
+        String invitedUserId,
+        String invitationCode,
+        String status,
+        Instant expiresAt,
+        Instant createdAt,
+        Integer maxUses,
+        int usageCount
+    ) {
+        this(
+            id,
+            roomId,
+            roomName,
+            roomIconName,
+            roomAccentColor,
+            invitedByUserId,
+            invitedByName,
+            invitedUserId,
+            invitationCode,
+            buildQrPayload(invitationCode),
+            status,
+            expiresAt,
+            createdAt,
+            maxUses,
+            usageCount
+        );
+    }
+
+    public static String buildQrPayload(String invitationCode) {
+        if (invitationCode == null || invitationCode.isBlank()) {
+            return "";
+        }
+        return "findmycrew://join/" + invitationCode.trim();
+    }
 
     public static RoomInvitationDto from(RoomInvitation invitation) {
         InvitationStatus effectiveStatus = invitation.getStatus();
@@ -42,6 +85,7 @@ public record RoomInvitationDto(
             invitation.getInvitedBy().getFullName(),
             invitation.getInvitedUser() != null ? invitation.getInvitedUser().getId().toString() : null,
             invitation.getInvitationCode(),
+            buildQrPayload(invitation.getInvitationCode()),
             effectiveStatus.name(),
             invitation.getExpiresAt(),
             invitation.getCreatedAt(),

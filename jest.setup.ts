@@ -1,3 +1,39 @@
+const { NativeModules: SetupNativeModules } = require('react-native');
+if (SetupNativeModules) {
+  const fixedImageLoader = {
+    prefetchImage: jest.fn(async () => true),
+    getSize: jest.fn(
+      async (_uri: string, success?: (width: number, height: number) => void) => {
+        if (typeof success === 'function') {
+          process.nextTick(() => success(320, 240));
+        }
+        return [320, 240];
+      }
+    ),
+    getSizeWithHeaders: jest.fn(
+      async (
+        _uri: string,
+        _headers: Record<string, string>,
+        success?: (width: number, height: number) => void
+      ) => {
+        if (typeof success === 'function') {
+          process.nextTick(() => success(320, 240));
+        }
+        return { width: 320, height: 240 };
+      }
+    ),
+  };
+  try {
+    Object.defineProperty(SetupNativeModules, 'ImageLoader', {
+      configurable: true,
+      enumerable: true,
+      value: fixedImageLoader,
+    });
+  } catch {
+    // Fallback if non-configurable
+  }
+}
+
 jest.mock('expo-clipboard', () => ({
   setStringAsync: jest.fn(async () => true),
   getStringAsync: jest.fn(async () => ''),
@@ -6,19 +42,6 @@ jest.mock('expo-clipboard', () => ({
 jest.mock('expo-battery', () => ({
   getBatteryLevelAsync: jest.fn(async () => 0.82),
 }));
-
-jest.mock('expo-linear-gradient', () => {
-  const mockReact = require('react');
-  const { View } = require('react-native');
-  return {
-    LinearGradient: ({
-      children,
-      ...props
-    }: {
-      children?: React.ReactNode;
-    }) => mockReact.createElement(View, props, children),
-  };
-});
 
 jest.mock('@expo/vector-icons', () => {
   const mockReact = require('react');
@@ -168,12 +191,15 @@ jest.mock('react-native-maps', () => {
     mockReact.createElement(View, props, children);
   const MockCircle = ({ ...props }: Record<string, unknown>) =>
     mockReact.createElement(View, { testID: 'mock-map-circle', ...props });
+  const MockPolyline = ({ ...props }: Record<string, unknown>) =>
+    mockReact.createElement(View, { testID: 'mock-map-polyline', ...props });
 
   return {
     __esModule: true,
     default: MockMapView,
     Marker: MockMarker,
     Circle: MockCircle,
+    Polyline: MockPolyline,
     MAP_TYPES: {
       STANDARD: 'standard',
       SATELLITE: 'satellite',
@@ -217,6 +243,12 @@ jest.mock('expo-task-manager', () => ({
 }));
 
 jest.mock('expo-notifications', () => ({
+  AndroidImportance: {
+    DEFAULT: 3,
+    HIGH: 4,
+    MAX: 5,
+    LOW: 2,
+  },
   getPermissionsAsync: jest.fn(async () => ({ status: 'granted', granted: true })),
   requestPermissionsAsync: jest.fn(async () => ({ status: 'granted', granted: true })),
   getDevicePushTokenAsync: jest.fn(async () => ({
@@ -227,6 +259,7 @@ jest.mock('expo-notifications', () => ({
     type: 'expo',
     data: 'ExponentPushToken[mock]',
   })),
+  setNotificationHandler: jest.fn(),
   scheduleNotificationAsync: jest.fn(async () => 'mock-notif-id'),
   setNotificationChannelAsync: jest.fn(async () => null),
 }));
@@ -291,5 +324,57 @@ jest.mock('expo-sqlite', () => {
       }),
       getFirstAsync: jest.fn(async () => ({ count: rows.length })),
     })),
+  };
+});
+
+jest.mock('expo-image-picker', () => ({
+  PermissionStatus: {
+    UNDETERMINED: 'undetermined',
+    GRANTED: 'granted',
+    DENIED: 'denied',
+  },
+  requestCameraPermissionsAsync: jest.fn(async () => ({
+    status: 'granted',
+    granted: true,
+    canAskAgain: true,
+  })),
+  requestMediaLibraryPermissionsAsync: jest.fn(async () => ({
+    status: 'granted',
+    granted: true,
+    canAskAgain: true,
+  })),
+  launchCameraAsync: jest.fn(async () => ({
+    canceled: true,
+    assets: [],
+  })),
+  launchImageLibraryAsync: jest.fn(async () => ({
+    canceled: true,
+    assets: [],
+  })),
+}));
+
+jest.mock('expo-image-manipulator', () => ({
+  SaveFormat: {
+    JPEG: 'jpeg',
+    PNG: 'png',
+    WEBP: 'webp',
+  },
+  manipulateAsync: jest.fn(async (uri: string) => ({
+    uri,
+    width: 512,
+    height: 512,
+  })),
+}));
+
+jest.mock('expo-camera', () => {
+  const mockReact = require('react');
+  const { View } = require('react-native');
+  return {
+    CameraView: ({ children, ...props }: { children?: React.ReactNode }) =>
+      mockReact.createElement(View, { testID: 'mock-camera-view', ...props }, children),
+    useCameraPermissions: jest.fn(() => [
+      { granted: true, canAskAgain: true, status: 'granted' },
+      jest.fn(async () => ({ granted: true, canAskAgain: true, status: 'granted' })),
+    ]),
   };
 });

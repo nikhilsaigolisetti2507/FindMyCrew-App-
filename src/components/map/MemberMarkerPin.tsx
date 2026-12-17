@@ -3,6 +3,7 @@ import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { MemberLocationStatus } from '../../types';
 import { AppTheme, radius } from '../../theme';
 import { useTheme } from '../../context/ThemeContext';
+import { resolveMediaUrl } from '../../services/api/httpClient';
 
 interface MemberMarkerPinProps {
   initials: string;
@@ -31,12 +32,17 @@ export const MemberMarkerPin: React.FC<MemberMarkerPinProps> = React.memo(({
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [imageError, setImageError] = useState(false);
 
+  const firstName = isCurrentUser ? 'You' : displayName.split(' ')[0];
+  const resolvedImageUrl = useMemo(
+    () => resolveMediaUrl(profileImageUrl),
+    [profileImageUrl]
+  );
+
   useEffect(() => {
     setImageError(false);
-  }, [profileImageUrl]);
+  }, [resolvedImageUrl]);
 
-  const firstName = isCurrentUser ? 'You' : displayName.split(' ')[0];
-  const showPhoto = Boolean(profileImageUrl && !imageError);
+  const showPhoto = Boolean(resolvedImageUrl && !imageError);
 
   const badgeColor =
     locationStatus === 'LIVE'
@@ -88,7 +94,7 @@ export const MemberMarkerPin: React.FC<MemberMarkerPinProps> = React.memo(({
         >
           {showPhoto ? (
             <Image
-              source={{ uri: profileImageUrl! }}
+              source={{ uri: resolvedImageUrl! }}
               accessibilityLabel={`${displayName} profile photo`}
               style={styles.avatarImage}
               onError={() => setImageError(true)}

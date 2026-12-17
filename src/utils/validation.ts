@@ -17,7 +17,7 @@ export function validateEmail(email: string): ValidationResult {
     return { isValid: false, error: 'Email address is required.' };
   }
   if (!EMAIL_REGEX.test(trimmed)) {
-    return { isValid: false, error: 'Enter a valid email address.' };
+    return { isValid: false, error: 'Email address is invalid.' };
   }
   return { isValid: true };
 }
@@ -85,6 +85,34 @@ export function validateRoomName(roomName: string): ValidationResult {
     return { isValid: false, error: 'Room name must be 40 characters or less.' };
   }
   return { isValid: true };
+}
+
+export function extractInviteCodeFromQrPayload(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const candidate =
+        parsed.invitationCode ?? parsed.inviteCode ?? parsed.code;
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return normalizeInviteCode(candidate);
+      }
+    } catch {
+      // Ignore malformed JSON and inspect URI/string patterns below
+    }
+  }
+  const queryMatch = trimmed.match(
+    /[?&](?:code|inviteCode|invitationCode)=([A-Za-z0-9-]+)/i
+  );
+  if (queryMatch?.[1]) {
+    return normalizeInviteCode(queryMatch[1]);
+  }
+  const pathMatch = trimmed.match(/(?:\/join\/|:\/\/join\/)([A-Za-z0-9-]+)/i);
+  if (pathMatch?.[1]) {
+    return normalizeInviteCode(pathMatch[1]);
+  }
+  return normalizeInviteCode(trimmed);
 }
 
 export function normalizeInviteCode(raw: string): string {

@@ -64,6 +64,7 @@ public class SecurityConfig {
                     String message = switch (code) {
                         case "TOKEN_EXPIRED" -> "Your session has expired. Please sign in again.";
                         case "TOKEN_REVOKED" -> "Your session has been signed out or revoked. Please sign in again.";
+                        case "SESSION_REPLACED" -> "Your account was logged in on another device. You have been logged out.";
                         case "INVALID_TOKEN" -> "Your authentication token is invalid. Please sign in again.";
                         default -> "Authentication is required to access this resource.";
                     };
@@ -89,6 +90,9 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(CorsUtils::isPreFlightRequest).permitAll()
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/media/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/app/download/**").permitAll()
+                .requestMatchers(HttpMethod.HEAD, "/api/app/download/**").permitAll()
                 .requestMatchers(
                     "/api/auth/register",
                     "/api/auth/login",
@@ -96,6 +100,7 @@ public class SecurityConfig {
                     "/api/auth/refresh",
                     "/api/auth/forgot-password",
                     "/api/auth/reset-password",
+                    "/api/auth/reset-password/validate",
                     "/api/auth/logout",
                     "/api/health",
                     "/api/health/**",

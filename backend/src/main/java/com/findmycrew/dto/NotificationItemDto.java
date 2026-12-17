@@ -20,6 +20,7 @@ public record NotificationItemDto(
     public static NotificationItemDto from(UserNotification n) {
         String category = switch (n.getEventType()) {
             case ROOM_INVITATION, JOIN_REQUEST -> "INVITE";
+            case CHAT_MESSAGE, CHAT_IMAGE -> "CHAT";
             case MEMBER_JOINED, MEMBER_LEFT, MEMBER_REMOVED, JOIN_APPROVED, JOIN_DECLINED -> "ROOM";
             case SHARING_STARTED, SHARING_STOPPED -> "PRIVACY";
             case MEMBER_EXTENDED_OFFLINE, LOCATION_RECOVERED_AFTER_SYNC, LOW_SIGNAL_ALERT -> "SYSTEM";

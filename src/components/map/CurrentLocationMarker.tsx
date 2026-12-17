@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { AppTheme, radius } from '../../theme';
 import { useTheme } from '../../context/ThemeContext';
+import { resolveMediaUrl } from '../../services/api/httpClient';
 
 interface CurrentLocationMarkerProps {
   initials: string;
@@ -26,11 +27,16 @@ export const CurrentLocationMarker: React.FC<CurrentLocationMarkerProps> = ({
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [imageError, setImageError] = useState(false);
 
+  const resolvedImageUrl = useMemo(
+    () => resolveMediaUrl(profileImageUrl),
+    [profileImageUrl]
+  );
+
   useEffect(() => {
     setImageError(false);
-  }, [profileImageUrl]);
+  }, [resolvedImageUrl]);
 
-  const showPhoto = Boolean(profileImageUrl && !imageError);
+  const showPhoto = Boolean(resolvedImageUrl && !imageError);
   const circleBg = theme.isDark
     ? theme.colors.backgroundCard
     : theme.colors.accentSecondary;
@@ -70,7 +76,7 @@ export const CurrentLocationMarker: React.FC<CurrentLocationMarkerProps> = ({
         >
           {showPhoto ? (
             <Image
-              source={{ uri: profileImageUrl! }}
+              source={{ uri: resolvedImageUrl! }}
               accessibilityLabel={`${label} profile photo`}
               style={styles.avatarImage}
               onError={() => setImageError(true)}

@@ -95,6 +95,7 @@ export interface RoomInvitation {
   invitedByName: string;
   invitedUserId?: string | null;
   invitationCode: string;
+  qrPayload?: string;
   invitationLink: string;
   expiresAt: string;
   status: RoomInvitationStatus;
@@ -182,6 +183,7 @@ export interface Invitation {
   invitedUserId?: string;
   invitedEmail?: string;
   invitationCode: string;
+  qrPayload?: string;
   invitationLink: string;
   expiresAt: string;
   status: InvitationStatus;
@@ -207,7 +209,7 @@ export interface NotificationItem {
   message: string;
   timestamp: string;
   isRead: boolean;
-  type: 'INVITE' | 'ROOM' | 'PRIVACY' | 'SYSTEM';
+  type: 'INVITE' | 'CHAT' | 'ROOM' | 'PRIVACY' | 'SYSTEM';
   eventType?: string;
   relatedRoomId?: string | null;
   relatedInvitationId?: string | null;
@@ -244,7 +246,20 @@ export interface OnboardingSlide {
   badgeText: string;
 }
 
-export type ChatMessageType = 'TEXT' | 'SYSTEM' | 'IMAGE' | 'LOCATION_PIN';
+export type ChatMessageType =
+  | 'TEXT'
+  | 'SYSTEM'
+  | 'IMAGE'
+  | 'LOCATION_PIN'
+  | 'DESTINATION';
+
+export interface RoomChatMessageReply {
+  messageId: string;
+  senderId?: string | null;
+  senderName?: string | null;
+  messageType: ChatMessageType | string;
+  preview: string;
+}
 
 export type ChatMessageDeliveryStatus =
   | 'SENDING'
@@ -268,11 +283,37 @@ export interface RoomChatMessage {
   clientMessageId?: string | null;
   deliveryStatus: ChatMessageDeliveryStatus;
   mediaUrl?: string | null;
+  thumbnailUrl?: string | null;
+  mediaWidth?: number | null;
+  mediaHeight?: number | null;
+  mediaSizeBytes?: number | null;
   latitude?: number | null;
   longitude?: number | null;
   locationAccuracy?: number | null;
   placeLabel?: string | null;
+  deletedForEveryone?: boolean;
+  deletedAt?: string | null;
   createdAt: string;
+  replyTo?: RoomChatMessageReply | null;
+}
+
+export interface RoomChatClearResult {
+  roomId: string;
+  clearedByUserId: string;
+  clearedUpToSeq: number;
+  clearedAt: string;
+}
+
+export interface UploadedMediaResponse {
+  id: string;
+  url: string;
+  thumbnailUrl?: string | null;
+  contentType: string;
+  sizeBytes: number;
+  width?: number | null;
+  height?: number | null;
+  fileName: string;
+  createdAt?: string | null;
 }
 
 export interface ChatRoomSummary {
@@ -306,14 +347,94 @@ export interface RoomChatReadAck {
   lastReadSeq: number;
   unreadCount: number;
   readAt: string;
+  readMessageIds?: string[];
+}
+
+export interface RoomChatDeliveryAck {
+  roomId: string;
+  userId: string;
+  deliveredUpToSeq: number;
+  deliveredMessageIds: string[];
+  deliveredAt: string;
+}
+
+export type RoomMessageDeleteScope = 'ME' | 'EVERYONE';
+
+export interface RoomChatDeleteResult {
+  roomId: string;
+  messageId: string;
+  deletedByUserId: string;
+  scope: RoomMessageDeleteScope;
+  deletedAt: string;
+  updatedMessage?: RoomChatMessage | null;
+}
+
+export interface MessageReceiptRecipient {
+  userId: string;
+  fullName: string;
+  username: string;
+  avatarColor: string;
+  avatarInitials: string;
+  profileImageUrl?: string | null;
+  deliveredAt?: string | null;
+  readAt?: string | null;
+}
+
+export interface RoomMessageInfo {
+  messageId: string;
+  roomId: string;
+  senderId: string;
+  messageType: ChatMessageType;
+  content: string;
+  mediaUrl?: string | null;
+  placeLabel?: string | null;
+  sentAt: string;
+  deletedForEveryone: boolean;
+  deletedAt?: string | null;
+  deliveryStatus: ChatMessageDeliveryStatus;
+  readBy: MessageReceiptRecipient[];
+  deliveredTo: MessageReceiptRecipient[];
+  totalRecipients: number;
 }
 
 export type RoomChatEventType =
   | 'MESSAGE_CREATED'
   | 'READ_RECEIPT'
+  | 'DELIVERY_RECEIPT'
+  | 'MESSAGE_DELETED'
+  | 'MEMBER_PRESENCE'
+  | 'DESTINATION_UPDATED'
+  | 'DESTINATION_CLEARED'
   | 'ROOM_DELETED'
   | 'MEMBER_REMOVED'
   | 'MEMBER_LEFT_ROOM';
+
+export interface RoomDestination {
+  roomId: string;
+  sharedByUserId?: string | null;
+  sharedByName?: string | null;
+  placeId?: string | null;
+  name: string;
+  address?: string | null;
+  latitude: number;
+  longitude: number;
+  messageId?: string | null;
+  updatedAt: string;
+}
+
+export interface ShareDestinationRequest {
+  name: string;
+  address?: string | null;
+  placeId?: string | null;
+  latitude: number;
+  longitude: number;
+  clientMessageId?: string;
+}
+
+export interface RoomDestinationShareResponse {
+  destination: RoomDestination;
+  message: RoomChatMessage;
+}
 
 export interface RoomChatEvent {
   eventType: RoomChatEventType;
@@ -321,6 +442,10 @@ export interface RoomChatEvent {
   userId?: string | null;
   message?: RoomChatMessage | null;
   readAck?: RoomChatReadAck | null;
+  deliveryAck?: RoomChatDeliveryAck | null;
+  messageDeleted?: RoomChatDeleteResult | null;
+  actorOnline?: boolean | null;
+  destination?: RoomDestination | null;
   eventTimestamp: string;
 }
 
@@ -329,8 +454,36 @@ export interface SendRoomMessageRequest {
   clientMessageId?: string;
   messageType?: ChatMessageType;
   mediaUrl?: string;
+  thumbnailUrl?: string;
+  mediaWidth?: number | null;
+  mediaHeight?: number | null;
+  mediaSizeBytes?: number | null;
   latitude?: number;
   longitude?: number;
   locationAccuracy?: number | null;
   placeLabel?: string;
+  replyToMessageId?: string;
 }
+
+export const EMPTY_USER_PROFILE: User = {
+  id: '',
+  fullName: '',
+  username: '',
+  email: '',
+  avatarColor: '#789579',
+  avatarInitials: '',
+  profileImageUrl: null,
+  bio: '',
+  createdAt: '',
+  sharingPrecision: 'PRECISE',
+};
+
+export const DEFAULT_USER_SETTINGS: UserSettings = {
+  userId: '',
+  isLocationSharingEnabled: false,
+  notificationsEnabled: true,
+  darkThemeEnabled: false,
+  highAccuracyPreferred: false,
+  backgroundConsentGranted: false,
+  lastUpdated: '',
+};

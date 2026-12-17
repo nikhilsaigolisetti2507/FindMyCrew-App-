@@ -7,11 +7,20 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate
+  mail:
+    host: smtp.gmail.com
+    port: 587
+    username: ""
+    password: ""
 
 app:
   jwt:
     secret: findmycrew-integration-test-secret-key-256-bit-minimum
     expiration-ms: 3600000
+  auth:
+    reset-password-url: https://findmycrew.app/reset-password
+    reset-token-expiry-minutes: 30
+    expose-dev-reset-token: true
   demo:
     enabled: true
     email: alex@findmycrew.app

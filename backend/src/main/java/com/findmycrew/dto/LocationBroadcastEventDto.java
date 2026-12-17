@@ -7,6 +7,16 @@ public record LocationBroadcastEventDto(
     String roomId,
     String userId,
     MemberLocationDto memberLocation,
+    RoomDestinationDto destination,
     Instant eventTimestamp
 ) {
+    public LocationBroadcastEventDto(
+        String eventType,
+        String roomId,
+        String userId,
+        MemberLocationDto memberLocation,
+        Instant eventTimestamp
+    ) {
+        this(eventType, roomId, userId, memberLocation, null, eventTimestamp);
+    }
 }

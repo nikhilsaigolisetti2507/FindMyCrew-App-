@@ -1,10 +1,13 @@
 import {
   AuthResponseDto,
   BackendHealthResult,
+  ChangePasswordRequestDto,
+  ConfirmEmailChangeDto,
   ForgotPasswordResponseDto,
   IAuthApiService,
   LoginRequestDto,
   RegisterRequestDto,
+  RequestEmailChangeDto,
   ResetPasswordRequestDto,
   UpdateProfileRequestDto,
 } from './apiContracts';
@@ -59,6 +62,7 @@ export const restAuthApiService: IAuthApiService = {
         password: payload.password,
         avatarColor: payload.avatarColor,
         profileImageUrl: payload.profileImageUrl ?? null,
+        bio: payload.bio?.trim() ? payload.bio.trim() : undefined,
         termsAccepted: payload.termsAccepted,
       },
     });
@@ -76,7 +80,18 @@ export const restAuthApiService: IAuthApiService = {
     return apiRequest<ForgotPasswordResponseDto>('/auth/forgot-password', {
       method: 'POST',
       body: { email: email.trim() },
+      timeoutMs: 25000,
     });
+  },
+
+  async validateResetToken(token: string): Promise<{ message: string }> {
+    return apiRequest<{ message: string }>(
+      `/auth/reset-password/validate?token=${encodeURIComponent(token.trim())}`,
+      {
+        method: 'GET',
+        timeoutMs: 15000,
+      }
+    );
   },
 
   async resetPassword(
@@ -85,7 +100,53 @@ export const restAuthApiService: IAuthApiService = {
     return apiRequest<{ message: string }>('/auth/reset-password', {
       method: 'POST',
       body: payload,
+      timeoutMs: 15000,
     });
+  },
+
+  async changePassword(
+    payload: ChangePasswordRequestDto
+  ): Promise<{ message: string }> {
+    return apiRequest<{ message: string }>('/users/me/change-password', {
+      method: 'POST',
+      authenticated: true,
+      body: payload,
+      timeoutMs: 15000,
+    });
+  },
+
+  async requestEmailChange(
+    payload: RequestEmailChangeDto
+  ): Promise<ForgotPasswordResponseDto> {
+    return apiRequest<ForgotPasswordResponseDto>('/users/me/email-change/request', {
+      method: 'POST',
+      authenticated: true,
+      body: {
+        currentPassword: payload.currentPassword,
+        newEmail: payload.newEmail.trim().toLowerCase(),
+      },
+      timeoutMs: 25000,
+    });
+  },
+
+  async confirmEmailChange(
+    payload: ConfirmEmailChangeDto
+  ): Promise<AuthResponseDto> {
+    const response = await apiRequest<AuthResponseDto>('/users/me/email-change/confirm', {
+      method: 'POST',
+      authenticated: true,
+      body: { code: payload.code.trim() },
+      timeoutMs: 15000,
+    });
+    if (response.accessToken) {
+      const remember = await tokenStorage.getRememberSession();
+      await tokenStorage.saveTokens(
+        response.accessToken,
+        response.refreshToken ?? null,
+        remember
+      );
+    }
+    return response;
   },
 
   async getCurrentUser(): Promise<User> {

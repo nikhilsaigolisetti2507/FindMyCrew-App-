@@ -99,7 +99,7 @@ function proxyApiRequest(req, res) {
         method: req.method,
         headers,
         agent: false,
-        timeout: 12000,
+        timeout: 60000,
       },
       (proxyRes) => {
         const resChunks = [];

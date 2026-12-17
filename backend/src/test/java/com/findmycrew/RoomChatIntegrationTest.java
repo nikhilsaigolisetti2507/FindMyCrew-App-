@@ -743,4 +743,65 @@ class RoomChatIntegrationTest {
         sessB.disconnect();
         sessC.disconnect();
     }
+
+    @Test
+    void returnsLatest35MessagesFirstWithLightweightImageMetadataAndStableOlderCursor() {
+        AuthSession alice = registerUser("pg35a");
+        AuthSession bob = registerUser("pg35b");
+        JsonNode room = createRoom(alice.token(), "Long History Crew");
+        String roomId = room.get("id").asText();
+        joinRoomByCode(bob.token(), room.get("inviteCode").asText());
+
+        for (int i = 1; i <= 42; i++) {
+            Map<String, Object> body = (i == 40)
+                ? Map.of(
+                    "messageType", "IMAGE",
+                    "mediaUrl", "/api/media/photo-sample-40",
+                    "content", "Trail photo #40",
+                    "clientMessageId", "pg35-c-" + i
+                )
+                : Map.of(
+                    "content", "History msg #" + i,
+                    "clientMessageId", "pg35-c-" + i
+                );
+            ResponseEntity<JsonNode> sent = restTemplate.exchange(
+                "/api/rooms/" + roomId + "/messages",
+                HttpMethod.POST,
+                new HttpEntity<>(body, authHeaders(alice.token())),
+                JsonNode.class
+            );
+            assertEquals(HttpStatus.CREATED, sent.getStatusCode());
+        }
+
+        ResponseEntity<JsonNode> latestPage = restTemplate.exchange(
+            "/api/rooms/" + roomId + "/messages?limit=35",
+            HttpMethod.GET,
+            new HttpEntity<>(authHeaders(bob.token())),
+            JsonNode.class
+        );
+        assertEquals(HttpStatus.OK, latestPage.getStatusCode());
+        assertTrue(latestPage.getBody().get("hasMore").asBoolean());
+        JsonNode latestMsgs = latestPage.getBody().get("messages");
+        assertEquals(35, latestMsgs.size());
+        assertEquals("History msg #8", latestMsgs.get(0).get("content").asText());
+        assertEquals("History msg #42", latestMsgs.get(34).get("content").asText());
+
+        JsonNode imageMsg = latestMsgs.get(32); // msg #40
+        assertEquals("IMAGE", imageMsg.get("messageType").asText());
+        assertEquals("/api/media/photo-sample-40", imageMsg.get("mediaUrl").asText());
+        assertEquals("Trail photo #40", imageMsg.get("content").asText());
+
+        long beforeSeq = latestPage.getBody().get("nextCursorSeq").asLong();
+        ResponseEntity<JsonNode> olderPage = restTemplate.exchange(
+            "/api/rooms/" + roomId + "/messages?limit=35&beforeSeq=" + beforeSeq,
+            HttpMethod.GET,
+            new HttpEntity<>(authHeaders(bob.token())),
+            JsonNode.class
+        );
+        assertEquals(HttpStatus.OK, olderPage.getStatusCode());
+        assertFalse(olderPage.getBody().get("hasMore").asBoolean());
+        assertEquals(7, olderPage.getBody().get("messages").size());
+        assertEquals("History msg #1", olderPage.getBody().get("messages").get(0).get("content").asText());
+        assertEquals("History msg #7", olderPage.getBody().get("messages").get(6).get("content").asText());
+    }
 }

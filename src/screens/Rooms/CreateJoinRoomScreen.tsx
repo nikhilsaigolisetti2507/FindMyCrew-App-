@@ -6,8 +6,10 @@ import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   AppTextInput,
   IconButton,
+  InviteQrCodeCard,
   MockBanner,
   PrimaryButton,
+  QrScannerModal,
   ScreenContainer,
   SecondaryButton,
 } from '../../components';
@@ -18,6 +20,7 @@ import { Room, RoomIconName, RootStackParamList } from '../../types';
 import { useCrew, useInviteActions, useToast } from '../../hooks';
 import { getApiErrorBannerTitle } from '../../services';
 import {
+  extractInviteCodeFromQrPayload,
   normalizeInviteCode,
   validateInviteCode,
   validateRoomName,
@@ -65,6 +68,7 @@ export const CreateJoinRoomScreen: React.FC<CreateJoinRoomScreenProps> = ({
       : ''
   );
   const [joinError, setJoinError] = useState<string | undefined>();
+  const [qrScannerVisible, setQrScannerVisible] = useState(false);
   const [pendingApprovalRoom, setPendingApprovalRoom] = useState<Room | null>(
     null
   );
@@ -128,6 +132,41 @@ export const CreateJoinRoomScreen: React.FC<CreateJoinRoomScreenProps> = ({
         err instanceof Error ? err.message : 'Unable to join room.';
       setJoinError(message);
       showToast(title, message, 'error');
+    }
+  };
+
+  const handleJoinFromQr = async (rawPayload: string, extractedCode: string) => {
+    const cleanCode = normalizeInviteCode(
+      extractedCode || extractInviteCodeFromQrPayload(rawPayload)
+    );
+    setCode(cleanCode);
+    setJoinError(undefined);
+    setPendingApprovalRoom(null);
+
+    try {
+      const details = await joinRoomWithOutcome(cleanCode);
+      setQrScannerVisible(false);
+      if (details.membershipOutcome === 'PENDING_APPROVAL') {
+        setPendingApprovalRoom(details.room);
+        showToast(
+          'Request Sent',
+          `Waiting for host approval to join "${details.room.name}".`,
+          'info'
+        );
+        return;
+      }
+      showToast('Joined Room via QR', `Welcome to "${details.room.name}"!`, 'success');
+      navigation.replace('MainTabs', {
+        screen: 'MapTab',
+        params: { roomId: details.room.id },
+      });
+    } catch (err) {
+      const title = getApiErrorBannerTitle(err, 'Unable to Join Room');
+      const message =
+        err instanceof Error ? err.message : 'Unable to join room from QR code.';
+      setJoinError(message);
+      showToast(title, message, 'error');
+      throw err;
     }
   };
 
@@ -248,6 +287,21 @@ export const CreateJoinRoomScreen: React.FC<CreateJoinRoomScreenProps> = ({
                 }
                 testID="open-created-room-btn"
               />
+
+              <InviteQrCodeCard
+                roomName={createdRoom.name}
+                inviteCode={createdRoom.inviteCode}
+                qrPayload={`findmycrew://join/${createdRoom.inviteCode}`}
+                size={156}
+                compact
+                showHeaderMeta={false}
+                onCopyQrLink={() =>
+                  copyInviteCode(
+                    `findmycrew://join/${createdRoom.inviteCode}`,
+                    'QR invite link'
+                  )
+                }
+              />
             </View>
           ) : (
             <View style={styles.panelBody}>
@@ -332,7 +386,42 @@ export const CreateJoinRoomScreen: React.FC<CreateJoinRoomScreenProps> = ({
                 <View style={styles.iconChipsRow}>
                   {ROOM_ICON_OPTIONS.slice(0, 6).map((opt) => {
                     const selected = selectedIcon === opt.id;
-                    return (
+                    const handleJoinFromQr = async (rawPayload: string, extractedCode: string) => {
+    const cleanCode = normalizeInviteCode(
+      extractedCode || extractInviteCodeFromQrPayload(rawPayload)
+    );
+    setCode(cleanCode);
+    setJoinError(undefined);
+    setPendingApprovalRoom(null);
+
+    try {
+      const details = await joinRoomWithOutcome(cleanCode);
+      setQrScannerVisible(false);
+      if (details.membershipOutcome === 'PENDING_APPROVAL') {
+        setPendingApprovalRoom(details.room);
+        showToast(
+          'Request Sent',
+          `Waiting for host approval to join "${details.room.name}".`,
+          'info'
+        );
+        return;
+      }
+      showToast('Joined Room via QR', `Welcome to "${details.room.name}"!`, 'success');
+      navigation.replace('MainTabs', {
+        screen: 'MapTab',
+        params: { roomId: details.room.id },
+      });
+    } catch (err) {
+      const title = getApiErrorBannerTitle(err, 'Unable to Join Room');
+      const message =
+        err instanceof Error ? err.message : 'Unable to join room from QR code.';
+      setJoinError(message);
+      showToast(title, message, 'error');
+      throw err;
+    }
+  };
+
+  return (
                       <TouchableOpacity
                         key={opt.id}
                         onPress={() => setSelectedIcon(opt.id)}
@@ -408,9 +497,28 @@ export const CreateJoinRoomScreen: React.FC<CreateJoinRoomScreenProps> = ({
               onPress={handleJoin}
               testID="join-room-submit-btn"
             />
+
+            <SecondaryButton
+              title="Join Using QR Code"
+              icon="qr-code-outline"
+              variant="outline"
+              disabled={isBusy}
+              onPress={() => {
+                setJoinError(undefined);
+                setQrScannerVisible(true);
+              }}
+              testID="join-room-scan-qr-btn"
+            />
           </View>
         )}
       </View>
+
+      <QrScannerModal
+        visible={qrScannerVisible}
+        isBusy={isBusy}
+        onClose={() => setQrScannerVisible(false)}
+        onScannedCode={handleJoinFromQr}
+      />
     </ScreenContainer>
   );
 };

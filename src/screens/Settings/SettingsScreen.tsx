@@ -12,7 +12,7 @@ import {
 } from '../../components';
 import { APP_INFO } from '../../constants';
 import { AppTheme, ThemePreference, radius, spacing } from '../../theme';
-import { RootStackParamList, SharingPrecision } from '../../types';
+import { EMPTY_USER_PROFILE, RootStackParamList } from '../../types';
 import {
   useAuth,
   useCrew,
@@ -21,7 +21,6 @@ import {
   useTheme,
   useToast,
 } from '../../hooks';
-import { MOCK_CURRENT_USER } from '../../mock';
 import {
   classifyGpsAccuracy,
   getAccuracyDescription,
@@ -49,7 +48,7 @@ function getPermissionDisplay(state: string) {
 
 export const SettingsScreen: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { user, updateProfile } = useAuth();
+  const { user } = useAuth();
   const { rooms, settings, updateSettings } = useCrew();
   const { theme, colors, isDark, themePreference, resolvedMode, setThemePreference } =
     useTheme();
@@ -69,6 +68,7 @@ export const SettingsScreen: React.FC = () => {
     isLoadingLocation,
     isCheckingPermission,
     locationError,
+    isPreciseLocationEnabled,
     openConsentPrompt,
     refreshLocation,
     openDeviceSettings,
@@ -77,42 +77,12 @@ export const SettingsScreen: React.FC = () => {
 
   const [consentModalVisible, setConsentModalVisible] = useState(false);
   const [privacyInfoExpanded, setPrivacyInfoExpanded] = useState(true);
-  const [updatingPrecision, setUpdatingPrecision] = useState(false);
 
-  const activeUser = user ?? MOCK_CURRENT_USER;
-  const currentPrecision: SharingPrecision =
-    activeUser.sharingPrecision === 'APPROXIMATE' ? 'APPROXIMATE' : 'PRECISE';
-
-  const handlePrecisionChange = async (nextPrecision: SharingPrecision) => {
-    if (updatingPrecision || currentPrecision === nextPrecision) return;
-    setUpdatingPrecision(true);
-    try {
-      await updateProfile({
-        fullName: activeUser.fullName,
-        username: activeUser.username,
-        bio: activeUser.bio,
-        avatarColor: activeUser.avatarColor,
-        profileImageUrl: activeUser.profileImageUrl ?? null,
-        sharingPrecision: nextPrecision,
-      });
-      showToast(
-        'Precision Updated',
-        nextPrecision === 'PRECISE'
-          ? 'Sharing exact GPS coordinates with your rooms.'
-          : 'Sharing approximate (~1 km) area with your rooms.',
-        'success'
-      );
-    } catch (err) {
-      showToast(
-        'Update Failed',
-        err instanceof Error ? err.message : 'Unable to save precision mode.',
-        'error'
-      );
-    } finally {
-      setUpdatingPrecision(false);
-    }
-  };
-  const permBadge = getPermissionDisplay(permissionDetails.state);
+  const activeUser = user ?? EMPTY_USER_PROFILE;
+  const permBadge =
+    permissionDetails.granted && !isPreciseLocationEnabled
+      ? { label: 'Approximate Only', tone: 'warning' as const }
+      : getPermissionDisplay(permissionDetails.state);
 
   const handleLocationSwitch = async (nextValue: boolean) => {
     if (isTogglingSharing) return;
@@ -131,12 +101,14 @@ export const SettingsScreen: React.FC = () => {
       }
       setConsentModalVisible(true);
     } else {
-      await stopLocationSharing();
-      showToast(
-        'Location Sharing Off',
-        'Live coordinates are cleared and private to your device.',
-        'info'
-      );
+      const stopped = await stopLocationSharing();
+      if (stopped) {
+        showToast(
+          'Location Sharing Off',
+          'Live coordinates are cleared and private to your device.',
+          'info'
+        );
+      }
     }
   };
 
@@ -155,7 +127,8 @@ export const SettingsScreen: React.FC = () => {
   const handlePermissionAction = async () => {
     if (
       permissionDetails.state === 'PERMANENTLY_DENIED' ||
-      permissionDetails.state === 'SERVICES_DISABLED'
+      permissionDetails.state === 'SERVICES_DISABLED' ||
+      (permissionDetails.granted && !isPreciseLocationEnabled)
     ) {
       const result = await openDeviceSettings(
         permissionDetails.state === 'SERVICES_DISABLED'
@@ -215,19 +188,16 @@ export const SettingsScreen: React.FC = () => {
         </View>
         <View style={styles.divider} />
         <TouchableOpacity
-          onPress={() =>
-            navigation.navigate('ForgotPassword', {
-              initialEmail: activeUser.email,
-            })
-          }
+          onPress={() => navigation.navigate('ChangePassword')}
           style={styles.infoRow}
+          testID="settings-change-password-btn"
         >
           <View style={styles.linkRight}>
             <Ionicons name="key-outline" size={18} color={colors.textSecondary} />
-            <Text style={styles.infoLabel}>Reset / Change Password</Text>
+            <Text style={styles.infoLabel}>Change Password</Text>
           </View>
           <View style={styles.linkRight}>
-            <Text style={styles.linkText}>Reset</Text>
+            <Text style={styles.linkText}>Update</Text>
             <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
           </View>
         </TouchableOpacity>
@@ -247,7 +217,9 @@ export const SettingsScreen: React.FC = () => {
                 <StatusBadge label={permBadge.label} tone={permBadge.tone} />
               </View>
               <Text style={styles.rowDesc}>
-                {currentLocation
+                {permissionDetails.granted && !isPreciseLocationEnabled
+                  ? 'Android granted Approximate location only. Enable Precise Location in system Settings for accurate live pins.'
+                  : currentLocation
                   ? `Accuracy ${formatAccuracyMeters(
                       currentLocation.accuracy
                     )} (${getAccuracyDescription(
@@ -259,13 +231,14 @@ export const SettingsScreen: React.FC = () => {
                   ? 'Device GPS services are currently disabled.'
                   : !permissionDetails.supported
                   ? 'Location services unavailable on this browser.'
-                  : 'Allow GPS so your own pin appears accurately on the crew map.'}
+                  : 'Allow Precise GPS so your own pin appears accurately on the crew map.'}
               </Text>
             </View>
           </View>
           <SecondaryButton
             title={
-              permissionDetails.state === 'PERMANENTLY_DENIED'
+              permissionDetails.state === 'PERMANENTLY_DENIED' ||
+              (permissionDetails.granted && !isPreciseLocationEnabled)
                 ? 'Open App Settings'
                 : permissionDetails.state === 'SERVICES_DISABLED'
                 ? 'Open GPS Settings'
@@ -277,7 +250,8 @@ export const SettingsScreen: React.FC = () => {
             }
             icon={
               permissionDetails.state === 'PERMANENTLY_DENIED' ||
-              permissionDetails.state === 'SERVICES_DISABLED'
+              permissionDetails.state === 'SERVICES_DISABLED' ||
+              (permissionDetails.granted && !isPreciseLocationEnabled)
                 ? 'settings-outline'
                 : permissionDetails.granted
                 ? 'refresh-outline'
@@ -335,65 +309,6 @@ export const SettingsScreen: React.FC = () => {
           require('../../components/settings/BackgroundOfflineStatusRows')
             .BackgroundOfflineStatusRows
         )}
-
-        <View style={styles.divider} />
-
-        <View style={styles.themeBlock}>
-          <View style={styles.themeHeaderRow}>
-            <View style={[styles.iconWrap, { backgroundColor: colors.secondarySurface }]}>
-              <Ionicons name="locate-outline" size={18} color={colors.accentPrimary} />
-            </View>
-            <View style={styles.rowText}>
-              <Text style={styles.rowTitle}>Location Sharing Precision</Text>
-              <Text style={styles.rowDesc}>
-                Choose exact GPS or an approximate ~1 km area in rooms.
-              </Text>
-            </View>
-          </View>
-          <View style={styles.themeSegmentRow} accessibilityRole="radiogroup">
-            {(
-              [
-                { key: 'PRECISE', label: 'Precise GPS', icon: 'navigate-outline' },
-                { key: 'APPROXIMATE', label: 'Approximate (~1 km)', icon: 'radio-button-on-outline' },
-              ] as Array<{
-                key: SharingPrecision;
-                label: string;
-                icon: keyof typeof Ionicons.glyphMap;
-              }>
-            ).map((opt) => {
-              const selected = currentPrecision === opt.key;
-              return (
-                <TouchableOpacity
-                  key={opt.key}
-                  disabled={updatingPrecision}
-                  onPress={() => handlePrecisionChange(opt.key)}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected }}
-                  testID={`precision-option-${opt.key.toLowerCase()}`}
-                  style={[
-                    styles.themeOptionBtn,
-                    selected && styles.themeOptionBtnActive,
-                  ]}
-                >
-                  <Ionicons
-                    name={opt.icon}
-                    size={15}
-                    color={selected ? colors.onPrimary : colors.textSecondary}
-                  />
-                  <Text
-                    style={[
-                      styles.themeOptionLabel,
-                      selected && styles.themeOptionLabelActive,
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {opt.label}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
       </View>
 
       {/* Group 3: PREFERENCES */}
@@ -598,15 +513,23 @@ export const SettingsScreen: React.FC = () => {
 
         <View style={styles.divider} />
 
-        <View style={styles.infoRow}>
+        <TouchableOpacity
+          style={styles.infoRow}
+          onPress={() => navigation.navigate('About')}
+          activeOpacity={0.78}
+          accessibilityRole="button"
+          accessibilityLabel="About FindMyCrew"
+          testID="settings-about-btn"
+        >
           <View style={styles.linkRight}>
             <Ionicons name="information-circle-outline" size={18} color={colors.textSecondary} />
             <Text style={styles.infoLabel}>About FindMyCrew</Text>
           </View>
-          <Text style={styles.rightMutedValue}>
-            v{APP_INFO.version}
-          </Text>
-        </View>
+          <View style={styles.linkRight}>
+            <Text style={styles.rightMutedValue}>v{APP_INFO.version}</Text>
+            <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
+          </View>
+        </TouchableOpacity>
       </View>
 
       <ConfirmModal

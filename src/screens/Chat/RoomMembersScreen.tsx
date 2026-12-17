@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   RefreshControl,
   StyleSheet,
@@ -14,13 +13,14 @@ import {
   AppHeader,
   Avatar,
   EmptyState,
+  MemberRowsSkeleton,
   MockBanner,
   ScreenContainer,
   SecondaryButton,
   StatusBadge,
 } from '../../components';
 import { AppTheme, radius, spacing } from '../../theme';
-import { RoomMember, RootStackParamList } from '../../types';
+import { EMPTY_USER_PROFILE, RoomMember, RootStackParamList } from '../../types';
 import {
   useAuth,
   useCrew,
@@ -28,7 +28,6 @@ import {
   useTheme,
 } from '../../hooks';
 import { chatApiService, getApiErrorBannerTitle } from '../../services';
-import { MOCK_CURRENT_USER } from '../../mock';
 import { formatRelativeTime } from '../../utils';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'RoomMembers'>;
@@ -46,7 +45,7 @@ export const RoomMembersScreen: React.FC<Props> = ({ navigation, route }) => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<Error | null>(null);
 
-  const activeUser = user ?? MOCK_CURRENT_USER;
+  const activeUser = user ?? EMPTY_USER_PROFILE;
   const room = getRoomById(roomId);
   const roomRef = useRef(room);
   roomRef.current = room;
@@ -101,7 +100,7 @@ export const RoomMembersScreen: React.FC<Props> = ({ navigation, route }) => {
       members.filter((m) => {
         if (m.userId === activeUser.id) return true;
         const live = presenceMap[m.userId];
-        return Boolean(m.online) || live?.presenceStatus === 'ONLINE';
+        return live ? live.isOnline : Boolean(m.online);
       }).length,
     [activeUser.id, members, presenceMap]
   );
@@ -111,7 +110,9 @@ export const RoomMembersScreen: React.FC<Props> = ({ navigation, route }) => {
     const synced = presenceMap[item.userId];
     const isOnline = isSelf
       ? true
-      : Boolean(item.online) || synced?.presenceStatus === 'ONLINE';
+      : synced
+      ? synced.isOnline
+      : Boolean(item.online);
 
     const avatarPresence = isOnline
       ? ('ONLINE' as const)
@@ -141,6 +142,7 @@ export const RoomMembersScreen: React.FC<Props> = ({ navigation, route }) => {
           imageUrl={item.user.profileImageUrl}
           size={50}
           presenceStatus={avatarPresence}
+          isOnline={isOnline}
           ringColor={item.markerColor}
         />
 
@@ -253,8 +255,7 @@ export const RoomMembersScreen: React.FC<Props> = ({ navigation, route }) => {
 
       {isLoading && members.length === 0 ? (
         <View style={styles.loadingState}>
-          <ActivityIndicator size="small" color={theme.colors.accentSecondary} />
-          <Text style={styles.loadingText}>Loading room members...</Text>
+          <MemberRowsSkeleton count={4} testID="room-members-skeleton" />
         </View>
       ) : (
         <FlatList

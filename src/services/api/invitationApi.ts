@@ -33,6 +33,18 @@ export const invitationApiService = {
     return mapRoomDetailsDto(raw);
   },
 
+  async joinRoomByQr(qrPayload: string): Promise<RoomDetailsResponse> {
+    const raw = await apiRequest<Parameters<typeof mapRoomDetailsDto>[0]>(
+      '/rooms/join-by-qr',
+      {
+        method: 'POST',
+        authenticated: true,
+        body: { invitationCode: qrPayload.trim() },
+      }
+    );
+    return mapRoomDetailsDto(raw);
+  },
+
   async createInvitation(
     roomId: string,
     payload: CreateInvitationPayload = {}
@@ -57,20 +69,6 @@ export const invitationApiService = {
       }
     );
     return list.map(mapRoomInvitationDto);
-  },
-
-  async revokeInvitation(
-    roomId: string,
-    invitationId: string
-  ): Promise<RoomInvitation> {
-    const raw = await apiRequest<BackendRoomInvitationDto>(
-      `/rooms/${roomId}/invitations/${invitationId}`,
-      {
-        method: 'DELETE',
-        authenticated: true,
-      }
-    );
-    return mapRoomInvitationDto(raw);
   },
 
   async listIncomingInvitations(): Promise<RoomInvitation[]> {

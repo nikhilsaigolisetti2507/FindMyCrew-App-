@@ -505,6 +505,18 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({
           ) {
             return;
           }
+          const prevLoc = lastLocationRef.current;
+          if (
+            prevLoc &&
+            Date.now() - prevLoc.timestamp < 45000 &&
+            typeof prevLoc.accuracy === 'number' &&
+            prevLoc.accuracy <= 35 &&
+            typeof deviceLoc.accuracy === 'number' &&
+            deviceLoc.accuracy > 150 &&
+            deviceLoc.accuracy > prevLoc.accuracy * 3
+          ) {
+            return;
+          }
           lastLocationRef.current = deviceLoc;
           setCurrentLocation(deviceLoc);
           setStaleLocation(null);

@@ -1,8 +1,9 @@
 import React, { useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import {
+  BrandLogo,
   PrimaryButton,
   ScreenContainer,
   SecondaryButton,
@@ -57,10 +58,12 @@ export const OnboardingScreen: React.FC<Props> = ({ navigation }) => {
     <ScreenContainer scrollable contentContainerStyle={styles.scrollContent}>
       <View style={styles.mainContent}>
         <View style={styles.brandRow}>
-          <View style={styles.brandBadge}>
-            <Ionicons name="location-sharp" size={16} color={theme.colors.onPrimary} />
-          </View>
-          <Text style={styles.brandText}>FindMyCrew</Text>
+          <BrandLogo
+            size="sm"
+            layout="inline"
+            showText
+            testID="onboarding-brand-logo"
+          />
         </View>
 
         <View style={styles.heroBlock}>
@@ -107,14 +110,15 @@ export const OnboardingScreen: React.FC<Props> = ({ navigation }) => {
           onPress={handleSignIn}
           testID="onboarding-skip-btn"
         />
-        <Text
-          onPress={handleSignIn}
+        <TouchableOpacity
+          style={styles.aboutLinkWrap}
+          onPress={() => navigation.navigate('About')}
           accessibilityRole="button"
-          accessibilityLabel="Skip onboarding"
-          style={styles.skipLink}
+          accessibilityLabel="About FindMyCrew and Android App"
+          testID="onboarding-about-link"
         >
-          Skip to sign in
-        </Text>
+          <Text style={styles.aboutLinkText}>About FindMyCrew & Download Android App</Text>
+        </TouchableOpacity>
       </View>
     </ScreenContainer>
   );
@@ -135,18 +139,6 @@ const createStyles = (theme: AppTheme) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm,
-    },
-    brandBadge: {
-      width: 28,
-      height: 28,
-      borderRadius: radius.sm,
-      backgroundColor: theme.colors.accentPrimary,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    brandText: {
-      ...theme.typography.h3,
-      fontSize: 16,
     },
     heroBlock: {
       gap: spacing.gutterMd,
@@ -198,10 +190,13 @@ const createStyles = (theme: AppTheme) =>
       gap: spacing.gutterMd,
       paddingTop: spacing.lg,
     },
-    skipLink: {
-      ...theme.typography.labelMd,
+    aboutLinkWrap: {
+      alignItems: 'center',
+      paddingTop: spacing.xs,
+    },
+    aboutLinkText: {
+      ...theme.typography.caption,
       color: theme.colors.textSecondary,
-      textAlign: 'center',
-      paddingVertical: spacing.xs,
+      textDecorationLine: 'underline',
     },
   });

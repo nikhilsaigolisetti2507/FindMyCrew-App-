@@ -14,12 +14,14 @@ public class UserPrincipal implements UserDetails {
     private final String email;
     private final String username;
     private final String passwordHash;
+    private final String activeSessionId;
 
     public UserPrincipal(User user) {
         this.id = user.getId();
         this.email = user.getEmail();
         this.username = user.getUsername();
         this.passwordHash = user.getPasswordHash();
+        this.activeSessionId = user.getActiveSessionId();
     }
 
     public UUID getId() {
@@ -32,6 +34,10 @@ public class UserPrincipal implements UserDetails {
 
     public String getHandle() {
         return username;
+    }
+
+    public String getActiveSessionId() {
+        return activeSessionId;
     }
 
     @Override

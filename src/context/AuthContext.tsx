@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from 'react';
 import { Platform } from 'react-native';
@@ -33,6 +34,7 @@ interface RegisterInput {
   password: string;
   avatarColor?: string;
   profileImageUrl?: string | null;
+  bio?: string;
   termsAccepted?: boolean;
 }
 
@@ -59,7 +61,14 @@ interface AuthContextValue {
   demoLogin: (rememberMe?: boolean) => Promise<User>;
   register: (input: RegisterInput) => Promise<User>;
   requestPasswordReset: (email: string) => Promise<ForgotPasswordResponseDto>;
+  validateResetToken: (token: string) => Promise<string>;
   resetPassword: (token: string, newPassword: string) => Promise<string>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<string>;
+  requestEmailChange: (
+    currentPassword: string,
+    newEmail: string
+  ) => Promise<ForgotPasswordResponseDto>;
+  confirmEmailChange: (code: string) => Promise<User>;
   updateProfile: (input: UpdateProfileInput) => Promise<User>;
   logout: () => Promise<void>;
 }
@@ -75,18 +84,54 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const [rememberMe, setRememberMe] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const forceInvalidatingRef = useRef(false);
+  const activeUserIdRef = useRef<string | null>(null);
+  activeUserIdRef.current = user?.id ?? null;
+
+  const forceEndSession = useCallback(async (reason: string) => {
+    if (forceInvalidatingRef.current) {
+      return;
+    }
+    forceInvalidatingRef.current = true;
+    backgroundLocationCoordinator.stop?.().catch(() => undefined);
+    await locationWebSocketClient.disconnect?.(true).catch(() => undefined);
+    await tokenStorage.clearToken().catch(() => undefined);
+    const shouldShowNotice = Boolean(activeUserIdRef.current);
+    activeUserIdRef.current = null;
+    setUser(null);
+    if (shouldShowNotice) {
+      setSessionNotice(reason);
+      setHasCompletedOnboarding(true);
+    }
+  }, []);
+
+  const syncNativeAuthState = useCallback(async () => {
+    if (Platform.OS === 'web') return;
+    const [token, refreshToken] = await Promise.all([
+      tokenStorage.getToken().catch(() => null),
+      tokenStorage.getRefreshToken?.().catch(() => null) ??
+        Promise.resolve(null),
+    ]);
+    if (!token) return;
+    await backgroundLocationCoordinator
+      .syncAuthConfig?.(resolveApiBaseUrl(), token, refreshToken)
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     let active = true;
     const restoreSession = async () => {
       try {
+        void syncNativeAuthState();
         const existingToken = await tokenStorage.getToken();
         if (!existingToken) return;
         const currentUser = await restAuthApiService.getCurrentUser();
         if (active) {
+          forceInvalidatingRef.current = false;
           setUser(currentUser);
           setHasCompletedOnboarding(true);
         }
+        await syncNativeAuthState();
       } catch (err) {
         if (
           err instanceof ApiRequestError &&
@@ -110,7 +155,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => {
       active = false;
     };
-  }, []);
+  }, [syncNativeAuthState]);
 
   useEffect(() => {
     const syncNativeTokens = async (accessToken: string, refreshToken: string | null) => {
@@ -120,21 +165,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         .catch(() => undefined);
     };
 
-    return subscribeAuthSessionEvents({
+    const unsubHttp = subscribeAuthSessionEvents({
       onTokensRotated: ({ accessToken, refreshToken }) => {
         syncNativeTokens(accessToken, refreshToken).catch(() => undefined);
-        locationWebSocketClient.reconnectKeepingSubscriptions().catch(() => undefined);
+        locationWebSocketClient.reconnectKeepingSubscriptions?.().catch(() => undefined);
       },
       onSessionInvalidated: (reason) => {
-        setUser((prev) => {
-          if (prev) {
-            setSessionNotice(reason);
-          }
-          return null;
-        });
+        void forceEndSession(reason);
       },
     });
-  }, []);
+
+    const unsubWs = locationWebSocketClient.subscribeSessionReplaced?.((event) => {
+      void forceEndSession(
+        event.message ||
+          'Your account was logged in on another device. You have been logged out.'
+      );
+    });
+
+    const unsubNative = backgroundLocationCoordinator.subscribeNativeEvents?.({
+      onNativeSessionReplaced: (event) => {
+        void forceEndSession(
+          event?.message ||
+            'Your account was logged in on another device. You have been logged out.'
+        );
+      },
+    });
+
+    return () => {
+      unsubHttp();
+      unsubWs?.();
+      unsubNative?.();
+    };
+  }, [forceEndSession]);
+
+  useEffect(() => {
+    if (!user || isRestoringSession) {
+      return;
+    }
+    forceInvalidatingRef.current = false;
+    locationWebSocketClient.connect?.().catch(() => undefined);
+    if (Platform.OS !== 'web') {
+      smartNotificationService
+        ?.registerDevicePushTokenIfPermitted?.({ promptIfNeeded: true })
+        .catch(() => undefined);
+    }
+  }, [isRestoringSession, user]);
 
   const clearSessionNotice = useCallback(() => {
     setSessionNotice(null);
@@ -148,29 +223,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     setIsLoading(true);
     try {
       const response = await restAuthApiService.login(input);
+      forceInvalidatingRef.current = false;
       setUser(response.user);
       setRememberMe(input.rememberMe);
       setHasCompletedOnboarding(true);
       setSessionNotice(null);
+      void syncNativeAuthState();
       return response.user;
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [syncNativeAuthState]);
 
   const demoLogin = useCallback(async (persistSession = true): Promise<User> => {
     setIsLoading(true);
     try {
       const response = await restAuthApiService.demoLogin(persistSession);
+      forceInvalidatingRef.current = false;
       setUser(response.user);
       setRememberMe(persistSession);
       setHasCompletedOnboarding(true);
       setSessionNotice(null);
+      void syncNativeAuthState();
       return response.user;
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [syncNativeAuthState]);
 
   const register = useCallback(async (input: RegisterInput): Promise<User> => {
     setIsLoading(true);
@@ -182,15 +261,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         password: input.password,
         avatarColor: input.avatarColor,
         profileImageUrl: input.profileImageUrl ?? null,
+        bio: input.bio,
         termsAccepted: input.termsAccepted,
       });
+      forceInvalidatingRef.current = false;
       setUser(response.user);
       setHasCompletedOnboarding(true);
+      setSessionNotice(null);
+      void syncNativeAuthState();
       return response.user;
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [syncNativeAuthState]);
 
   const requestPasswordReset = useCallback(
     async (email: string): Promise<ForgotPasswordResponseDto> => {
@@ -203,6 +286,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     },
     []
   );
+
+  const validateResetToken = useCallback(async (token: string): Promise<string> => {
+    if (!restAuthApiService.validateResetToken) {
+      return 'Reset link is valid.';
+    }
+    const res = await restAuthApiService.validateResetToken(token);
+    return res.message;
+  }, []);
 
   const resetPassword = useCallback(
     async (token: string, newPassword: string): Promise<string> => {
@@ -219,6 +310,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     },
     []
   );
+
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string): Promise<string> => {
+      setIsLoading(true);
+      try {
+        if (!restAuthApiService.changePassword) {
+          throw new Error('Password change endpoint is unavailable.');
+        }
+        const res = await restAuthApiService.changePassword({
+          currentPassword,
+          newPassword,
+        });
+        return res.message;
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    []
+  );
+
+  const requestEmailChange = useCallback(
+    async (
+      currentPassword: string,
+      newEmail: string
+    ): Promise<ForgotPasswordResponseDto> => {
+      setIsLoading(true);
+      try {
+        if (!restAuthApiService.requestEmailChange) {
+          throw new Error('Email change endpoint is unavailable.');
+        }
+        return await restAuthApiService.requestEmailChange({
+          currentPassword,
+          newEmail,
+        });
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    []
+  );
+
+  const confirmEmailChange = useCallback(async (code: string): Promise<User> => {
+    setIsLoading(true);
+    try {
+      if (!restAuthApiService.confirmEmailChange) {
+        throw new Error('Email verification endpoint is unavailable.');
+      }
+      const response = await restAuthApiService.confirmEmailChange({ code });
+      setUser(response.user);
+      return response.user;
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
   const updateProfile = useCallback(
     async (input: UpdateProfileInput): Promise<User> => {
@@ -270,7 +415,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         demoLogin,
         register,
         requestPasswordReset,
+        validateResetToken,
         resetPassword,
+        changePassword,
+        requestEmailChange,
+        confirmEmailChange,
         updateProfile,
         logout,
       }}

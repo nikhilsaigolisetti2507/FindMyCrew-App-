@@ -1,0 +1,1246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <link rel="stylesheet" href="leaflet.css" />
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #161719;
+      font-family: -apple-system, BlinkMacSystemFont, 'Roboto', sans-serif;
+    }
+    #map-viewport {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      touch-action: none;
+      --fmc-counter-rot: 0deg;
+    }
+    #map-tilt {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transform-origin: 50% 62%;
+    }
+    #map-stage {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 175vmax;
+      height: 175vmax;
+      margin-left: -87.5vmax;
+      margin-top: -87.5vmax;
+      transform-origin: 50% 50%;
+      will-change: transform;
+      transform: translate3d(0px, 0px, 0px);
+    }
+    #map {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #161719;
+    }
+    body.light, body.light #map, body.light #map-viewport { background: #FAF9F6; }
+    body.dark, body.dark #map, body.dark #map-viewport { background: #161719; }
+    body.satellite, body.satellite #map, body.satellite #map-viewport { background: #1D2824; }
+    .leaflet-container { background: inherit; }
+    .leaflet-tile { image-rendering: auto; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+    .fmc-div-icon { background: transparent; border: none; }
+    .fmc-pin-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      transform: translate(-50%, -86%) rotate(var(--fmc-counter-rot));
+      pointer-events: auto;
+    }
+    .fmc-ring {
+      width: 42px;
+      height: 42px;
+      border-radius: 999px;
+      padding: 2.5px;
+      background: #FFFFFF;
+      border: 2.5px solid #2B2D2F;
+      box-shadow: 0 3px 10px rgba(0,0,0,0.32);
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .fmc-ring.selected {
+      transform: scale(1.12);
+      box-shadow: 0 4px 14px rgba(240,120,75,0.55);
+    }
+    .fmc-avatar {
+      width: 100%;
+      height: 100%;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #FFFFFF;
+      font-size: 13px;
+      font-weight: 800;
+      overflow: hidden;
+    }
+    .fmc-avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 999px;
+    }
+    .fmc-status-dot {
+      position: absolute;
+      right: -2px;
+      bottom: -2px;
+      width: 12px;
+      height: 12px;
+      border-radius: 999px;
+      border: 2px solid #FFFFFF;
+    }
+    .fmc-label {
+      margin-top: 3px;
+      padding: 2px 7px;
+      border-radius: 10px;
+      background: rgba(255,255,255,0.96);
+      color: #1C1D1F;
+      font-size: 10px;
+      font-weight: 700;
+      white-space: nowrap;
+      max-width: 112px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.22);
+    }
+    .fmc-cluster {
+      min-width: 44px;
+      height: 44px;
+      padding: 0 8px;
+      border-radius: 999px;
+      color: #FFFFFF;
+      border: 2.5px solid #FFFFFF;
+      font-size: 12px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      box-shadow: 0 3px 12px rgba(0,0,0,0.34);
+      transform: translate(-50%, -50%) rotate(var(--fmc-counter-rot));
+      pointer-events: auto;
+    }
+    .fmc-dest-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      transform: translate(-50%, -88%) rotate(var(--fmc-counter-rot));
+    }
+    .fmc-dest-pill {
+      padding: 4px 9px;
+      border-radius: 12px;
+      background: #E05A2B;
+      color: #FFFFFF;
+      border: 2px solid #FFFFFF;
+      font-size: 11px;
+      font-weight: 800;
+      white-space: nowrap;
+      max-width: 165px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      box-shadow: 0 3px 10px rgba(0,0,0,0.3);
+    }
+    .fmc-dest-stem {
+      width: 3px;
+      height: 9px;
+      background: #E05A2B;
+      border-radius: 2px;
+    }
+    .fmc-start-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      transform: translate(-50%, -50%) rotate(var(--fmc-counter-rot));
+    }
+    .fmc-start-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 7px;
+      background: #2979FF;
+      border: 2.5px solid #FFFFFF;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+    }
+    .fmc-start-badge {
+      margin-top: 2px;
+      padding: 1px 5px;
+      border-radius: 8px;
+      background: #FFFFFF;
+      color: #2979FF;
+      font-size: 9px;
+      font-weight: 800;
+    }
+  </style>
+</head>
+<body class="satellite">
+  <div id="map-viewport">
+    <div id="map-tilt">
+      <div id="map-stage">
+        <div id="map"></div>
+      </div>
+    </div>
+  </div>
+  <script src="leaflet.js"></script>
+  <script>
+    (function () {
+      function postToNative(payload) {
+        try {
+          if (window.AndroidBridge && typeof window.AndroidBridge.postEvent === 'function') {
+            window.AndroidBridge.postEvent(JSON.stringify(payload));
+          }
+        } catch (e) {}
+      }
+
+      function escapeHtml(raw) {
+        return String(raw == null ? '' : raw)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      var tileFailureStreak = 0;
+      var lastTileWarning = false;
+      function setTileWarning(flag) {
+        if (flag !== lastTileWarning) {
+          lastTileWarning = flag;
+          postToNative({ type: 'tileWarning', warning: flag });
+        }
+      }
+
+      function createHiDpiResilientLayer(primaryUrl, fallbackUrl, opts) {
+        var Layer = L.TileLayer.extend({
+          // Retain loaded parent/neighbor tiles cleanly during active multi-touch gestures,
+          // brief settle window, or while replacement zoom tiles are still fetching.
+          _pruneTiles: function () {
+            if (
+              isPinchingGesture ||
+              isGestureSettling ||
+              (typeof this.isLoading === 'function' && this.isLoading())
+            ) {
+              return;
+            }
+            return L.TileLayer.prototype._pruneTiles.apply(this, arguments);
+          },
+          createTile: function (coords, done) {
+            var tile = document.createElement('img');
+            var attemptedFallback = false;
+            tile.alt = '';
+            tile.setAttribute('role', 'presentation');
+            tile.decoding = 'async';
+            var self = this;
+
+            tile.onload = function () {
+              tileFailureStreak = 0;
+              setTileWarning(false);
+              done(null, tile);
+            };
+            tile.onerror = function () {
+              if (!attemptedFallback && fallbackUrl) {
+                attemptedFallback = true;
+                tile.src = L.Util.template(fallbackUrl, L.extend({
+                  s: self._getSubdomain(coords),
+                  x: coords.x,
+                  y: coords.y,
+                  z: coords.z
+                }, self.options));
+                return;
+              }
+              tileFailureStreak += 1;
+              if (tileFailureStreak >= 4) {
+                setTileWarning(true);
+              }
+              tile.style.display = 'none';
+              done(new Error('tile load failed'), tile);
+            };
+            tile.src = this.getTileUrl(coords);
+            return tile;
+          }
+        });
+        return new Layer(primaryUrl, opts);
+      }
+
+      // Google scale=2 HiDPI raster tiles; updateWhenZooming: false avoids pruning loaded tiles mid-pinch
+      var satelliteLayer = createHiDpiResilientLayer(
+        'https://mt{s}.google.com/vt/lyrs=y&scale=2&hl=en&x={x}&y={y}&z={z}',
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        {
+          subdomains: '0123',
+          minZoom: 2,
+          maxZoom: 20,
+          maxNativeZoom: 20,
+          tileSize: 256,
+          zoomOffset: 0,
+          updateWhenZooming: false,
+          updateWhenIdle: true,
+          keepBuffer: 6
+        }
+      );
+
+      var standardLayer = createHiDpiResilientLayer(
+        'https://mt{s}.google.com/vt/lyrs=m&scale=2&hl=en&x={x}&y={y}&z={z}',
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+        {
+          subdomains: '0123',
+          minZoom: 2,
+          maxZoom: 20,
+          maxNativeZoom: 20,
+          tileSize: 256,
+          zoomOffset: 0,
+          updateWhenZooming: false,
+          updateWhenIdle: true,
+          keepBuffer: 6
+        }
+      );
+
+      var map = L.map('map', {
+        center: [17.385, 78.4867],
+        zoom: 15,
+        minZoom: 2,
+        maxZoom: 20,
+        zoomSnap: 0,
+        zoomDelta: 0.5,
+        wheelPxPerZoomLevel: 90,
+        fadeAnimation: false,
+        zoomAnimation: false,
+        markerZoomAnimation: false,
+        inertia: true,
+        inertiaDeceleration: 2400,
+        zoomControl: false,
+        attributionControl: false,
+        touchZoom: false,
+        preferCanvas: false
+      });
+
+      var viewportEl = document.getElementById('map-viewport');
+      var tiltEl = document.getElementById('map-tilt');
+      var stageEl = document.getElementById('map-stage');
+      var bearingDeg = 0;
+      var pitchDeg = 0;
+      var pinchPanX = 0;
+      var pinchPanY = 0;
+      var pinchVisualScale = 1;
+      var lastCompassEmitAt = 0;
+      var lastEmittedBearing = 0;
+      var lastEmittedPitch = 0;
+      var isPinchingGesture = false;
+      var isGestureSettling = false;
+      var pruneHoldTimer = null;
+      var zoomReclusterTimer = null;
+      var lastGestureSignalAt = 0;
+      var tileLoadingTimer = null;
+      var tileLoadingVisible = false;
+
+      function beginGestureSettleWindow() {
+        isGestureSettling = true;
+        if (pruneHoldTimer) {
+          clearTimeout(pruneHoldTimer);
+        }
+        pruneHoldTimer = setTimeout(function () {
+          pruneHoldTimer = null;
+          isGestureSettling = false;
+          if (!isPinchingGesture && currentLayer && !currentLayer.isLoading()) {
+            L.TileLayer.prototype._pruneTiles.call(currentLayer);
+          }
+        }, 1200);
+      }
+
+      function attachDebouncedTileLoading(layer) {
+        layer.on('loading', function () {
+          if (isPinchingGesture) return;
+          if (tileLoadingTimer) clearTimeout(tileLoadingTimer);
+          tileLoadingTimer = setTimeout(function () {
+            if (!isPinchingGesture && !tileLoadingVisible) {
+              tileLoadingVisible = true;
+              postToNative({ type: 'tileLoading', loading: true });
+            }
+          }, 400);
+        });
+        layer.on('load', function () {
+          if (tileLoadingTimer) {
+            clearTimeout(tileLoadingTimer);
+            tileLoadingTimer = null;
+          }
+          if (tileLoadingVisible) {
+            tileLoadingVisible = false;
+            postToNative({ type: 'tileLoading', loading: false });
+          }
+          isGestureSettling = false;
+          if (pruneHoldTimer) {
+            clearTimeout(pruneHoldTimer);
+            pruneHoldTimer = null;
+          }
+          if (!isPinchingGesture && typeof layer._pruneTiles === 'function') {
+            layer._pruneTiles();
+          }
+        });
+      }
+      attachDebouncedTileLoading(satelliteLayer);
+      attachDebouncedTileLoading(standardLayer);
+
+      function emitUserGestureStart() {
+        var now = Date.now();
+        if (now - lastGestureSignalAt < 180) return;
+        lastGestureSignalAt = now;
+        postToNative({ type: 'userGestureStart' });
+      }
+
+      function normalizeBearing(deg) {
+        var b = deg % 360;
+        if (b > 180) b -= 360;
+        if (b <= -180) b += 360;
+        return b;
+      }
+
+      function shortestAngleDelta(next, prev) {
+        var d = next - prev;
+        while (d > 180) d -= 360;
+        while (d < -180) d += 360;
+        return d;
+      }
+
+      function emitCompass(force) {
+        var now = Date.now();
+        if (!force && now - lastCompassEmitAt < 90) return;
+        if (
+          !force &&
+          Math.abs(shortestAngleDelta(bearingDeg, lastEmittedBearing)) < 2.2 &&
+          Math.abs(pitchDeg - lastEmittedPitch) < 2.2
+        ) {
+          return;
+        }
+        lastCompassEmitAt = now;
+        lastEmittedBearing = bearingDeg;
+        lastEmittedPitch = pitchDeg;
+        postToNative({
+          type: 'compassChange',
+          bearing: Number(bearingDeg.toFixed(1)),
+          pitch: Number(pitchDeg.toFixed(1))
+        });
+      }
+
+      function applyStageTransform(smooth) {
+        if (!stageEl || !viewportEl || !tiltEl) return;
+        var hasPinchVisual =
+          Math.abs(pinchVisualScale - 1) > 0.001 ||
+          Math.abs(pinchPanX) > 0.3 ||
+          Math.abs(pinchPanY) > 0.3;
+        var isRotated = Math.abs(bearingDeg) >= 0.25;
+        var isTilted = Math.abs(pitchDeg) >= 0.4;
+
+        var transitionVal = smooth ? 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none';
+        stageEl.style.transition = transitionVal;
+        tiltEl.style.transition = transitionVal;
+
+        if (!isTilted) {
+          pitchDeg = 0;
+          tiltEl.style.transform = 'none';
+        } else {
+          tiltEl.style.transform = 'perspective(1100px) rotateX(' + pitchDeg.toFixed(2) + 'deg)';
+        }
+
+        if (!isRotated && !hasPinchVisual) {
+          bearingDeg = 0;
+          pinchPanX = 0;
+          pinchPanY = 0;
+          pinchVisualScale = 1;
+          stageEl.style.transform = 'none';
+        } else {
+          var parts = [];
+          if (hasPinchVisual) {
+            parts.push('translate3d(' + pinchPanX.toFixed(2) + 'px, ' + pinchPanY.toFixed(2) + 'px, 0px)');
+            parts.push('scale(' + pinchVisualScale.toFixed(4) + ')');
+          }
+          if (isRotated) {
+            parts.push('rotateZ(' + bearingDeg.toFixed(2) + 'deg)');
+          }
+          stageEl.style.transform = parts.length > 0 ? parts.join(' ') : 'none';
+        }
+
+        viewportEl.style.setProperty('--fmc-counter-rot', (-bearingDeg).toFixed(2) + 'deg');
+
+        if (isRotated || isTilted || isPinchingGesture) {
+          if (map.dragging && map.dragging.enabled()) map.dragging.disable();
+        } else {
+          if (map.dragging && !map.dragging.enabled()) map.dragging.enable();
+        }
+      }
+
+      map.on('dragstart', function () {
+        emitUserGestureStart();
+      });
+
+      // Tear-free 60fps GPU multi-touch: identifier-locked touches prevent 180-deg swaps,
+      // pinch uses visual GPU scale + affine midpoint anchor without Leaflet tile eviction mid-pinch,
+      // and commits cleanly via startZoom + Math.log2(ratio) without blinks or jumps.
+      (function setupMultiTouchGestures() {
+        if (!viewportEl) return;
+        var mode = 'none';
+        var touch0Id = null;
+        var touch1Id = null;
+        var startDist = 12;
+        var startZoom = 15;
+        var startCenter = map.getCenter();
+        var startBearing = 0;
+        var startMidX = 0;
+        var startMidY = 0;
+        var lastAngle = 0;
+        var smoothedDAng = 0;
+        var lastPanX = 0;
+        var lastPanY = 0;
+        var rotAccum = 0;
+        var rotActive = false;
+
+        function cancelLeafletDrag() {
+          if (!map.dragging) return;
+          try {
+            if (map.dragging._draggable && map.dragging._draggable._finish) {
+              map.dragging._draggable._finish();
+            }
+          } catch (_) {}
+          if (map.dragging.enabled()) {
+            map.dragging.disable();
+          }
+        }
+
+        function findTouchById(touchList, id) {
+          for (var i = 0; i < touchList.length; i += 1) {
+            if (touchList[i].identifier === id) return touchList[i];
+          }
+          return null;
+        }
+
+        function pairMetrics(t1, t2) {
+          var dx = t2.clientX - t1.clientX;
+          var dy = t2.clientY - t1.clientY;
+          return {
+            dist: Math.hypot(dx, dy),
+            angle: Math.atan2(dy, dx) * (180 / Math.PI),
+            midX: (t1.clientX + t2.clientX) * 0.5,
+            midY: (t1.clientY + t2.clientY) * 0.5
+          };
+        }
+
+        function screenMidToStageContainerPoint(screenX, screenY) {
+          var rect = viewportEl.getBoundingClientRect();
+          var cx = screenX - (rect.left + rect.width * 0.5);
+          var cy = screenY - (rect.top + rect.height * 0.5);
+          var rad = (-bearingDeg * Math.PI) / 180;
+          var localX = cx * Math.cos(rad) - cy * Math.sin(rad);
+          var localY = cx * Math.sin(rad) + cy * Math.cos(rad);
+          var size = map.getSize();
+          return L.point(size.x * 0.5 + localX, size.y * 0.5 + localY);
+        }
+
+        function initTwoFingerSession(t0, t1) {
+          touch0Id = t0.identifier;
+          touch1Id = t1.identifier;
+          var m = pairMetrics(t0, t1);
+          startDist = Math.max(18, m.dist);
+          startZoom = map.getZoom();
+          startCenter = map.getCenter();
+          startBearing = bearingDeg;
+          lastAngle = m.angle;
+          smoothedDAng = 0;
+          startMidX = m.midX;
+          startMidY = m.midY;
+          rotAccum = 0;
+          rotActive = Math.abs(bearingDeg) >= 0.5;
+          pinchPanX = 0;
+          pinchPanY = 0;
+          pinchVisualScale = 1;
+        }
+
+        function commitVisualPinchToLeaflet() {
+          if (
+            Math.abs(pinchVisualScale - 1) <= 0.001 &&
+            Math.abs(pinchPanX) <= 0.3 &&
+            Math.abs(pinchPanY) <= 0.3
+          ) {
+            return;
+          }
+          var ratio = Math.max(0.15, pinchVisualScale);
+          var targetZoom = Math.min(20, Math.max(2, startZoom + Math.log2(ratio)));
+          var appliedScale = Math.pow(2, targetZoom - startZoom);
+          var bearRad = (-bearingDeg * Math.PI) / 180;
+          var negPanX = -pinchPanX / appliedScale;
+          var negPanY = -pinchPanY / appliedScale;
+          var localDx = negPanX * Math.cos(bearRad) - negPanY * Math.sin(bearRad);
+          var localDy = negPanX * Math.sin(bearRad) + negPanY * Math.cos(bearRad);
+          var startCenterPx = map.project(startCenter, startZoom);
+          var newCenterLatLng = map.unproject(
+            L.point(startCenterPx.x + localDx, startCenterPx.y + localDy),
+            startZoom
+          );
+
+          map.setView(newCenterLatLng, targetZoom, { animate: false });
+          pinchPanX = 0;
+          pinchPanY = 0;
+          pinchVisualScale = 1;
+          applyStageTransform(false);
+          startCenter = newCenterLatLng;
+          startZoom = map.getZoom();
+        }
+
+        function flushDeferredOverlays() {
+          if (zoomReclusterTimer) {
+            clearTimeout(zoomReclusterTimer);
+            zoomReclusterTimer = null;
+          }
+          if (latestState) {
+            syncOverlays(latestState, true);
+          }
+        }
+
+        viewportEl.addEventListener('touchstart', function (e) {
+          emitUserGestureStart();
+          if (e.touches.length === 2) {
+            if (typeof map.stop === 'function') map.stop();
+            cancelLeafletDrag();
+            if (mode === 'two') {
+              commitVisualPinchToLeaflet();
+            }
+            mode = 'two';
+            isPinchingGesture = true;
+            initTwoFingerSession(e.touches[0], e.touches[1]);
+          } else if (e.touches.length === 1 && (Math.abs(bearingDeg) >= 0.5 || Math.abs(pitchDeg) >= 0.5)) {
+            mode = 'one-rotated';
+            isPinchingGesture = false;
+            lastPanX = e.touches[0].clientX;
+            lastPanY = e.touches[0].clientY;
+          } else {
+            mode = 'none';
+            isPinchingGesture = false;
+          }
+        }, { passive: true });
+
+        viewportEl.addEventListener('touchmove', function (e) {
+          if (mode === 'two' && e.touches.length >= 2) {
+            e.preventDefault();
+            var t0 = touch0Id != null ? findTouchById(e.touches, touch0Id) : null;
+            var t1 = touch1Id != null ? findTouchById(e.touches, touch1Id) : null;
+            if (!t0 || !t1) {
+              commitVisualPinchToLeaflet();
+              initTwoFingerSession(e.touches[0], e.touches[1]);
+              return;
+            }
+            var m = pairMetrics(t0, t1);
+
+            // Prevent atan2 digitizer jitter when two fingers are closer than 32px
+            if (m.dist >= 32) {
+              var rawDAng = shortestAngleDelta(m.angle, lastAngle);
+              lastAngle = m.angle;
+              // Clamp spurious jump spikes and smooth micro-jitter
+              if (Math.abs(rawDAng) < 35) {
+                smoothedDAng = smoothedDAng * 0.35 + rawDAng * 0.65;
+                if (Math.abs(smoothedDAng) >= 0.12) {
+                  if (!rotActive) {
+                    rotAccum += smoothedDAng;
+                    if (Math.abs(rotAccum) >= 5.0) {
+                      rotActive = true;
+                      var excess = rotAccum > 0 ? rotAccum - 5.0 : rotAccum + 5.0;
+                      bearingDeg = normalizeBearing(startBearing + excess);
+                    }
+                  } else {
+                    bearingDeg = normalizeBearing(bearingDeg + smoothedDAng);
+                  }
+                }
+              }
+            } else {
+              lastAngle = m.angle;
+            }
+
+            // Compute exact GPU affine pinch around live midpoint
+            var rawRatio = Math.max(0.18, m.dist) / startDist;
+            var clampedZoom = Math.min(20, Math.max(2, startZoom + Math.log2(rawRatio)));
+            var nextVisualScale = Math.pow(2, clampedZoom - startZoom);
+
+            var rect = viewportEl.getBoundingClientRect();
+            var vStartX = startMidX - (rect.left + rect.width * 0.5);
+            var vStartY = startMidY - (rect.top + rect.height * 0.5);
+            var vCurrX = m.midX - (rect.left + rect.width * 0.5);
+            var vCurrY = m.midY - (rect.top + rect.height * 0.5);
+
+            var dBearRad = ((bearingDeg - startBearing) * Math.PI) / 180;
+            var rotStartX = vStartX * Math.cos(dBearRad) - vStartY * Math.sin(dBearRad);
+            var rotStartY = vStartX * Math.sin(dBearRad) + vStartY * Math.cos(dBearRad);
+
+            pinchVisualScale = nextVisualScale;
+            pinchPanX = vCurrX - rotStartX * nextVisualScale;
+            pinchPanY = vCurrY - rotStartY * nextVisualScale;
+
+            applyStageTransform(false);
+
+            // Re-baseline within [0.74, 1.72] so 175vmax stage always covers viewport corners cleanly
+            if (pinchVisualScale >= 1.72 || pinchVisualScale <= 0.74) {
+              beginGestureSettleWindow();
+              commitVisualPinchToLeaflet();
+              initTwoFingerSession(t0, t1);
+            }
+
+            emitCompass(false);
+          } else if (mode === 'one-rotated' && e.touches.length === 1) {
+            e.preventDefault();
+            var cx = e.touches[0].clientX;
+            var cy = e.touches[0].clientY;
+            var dx = cx - lastPanX;
+            var dy = cy - lastPanY;
+            lastPanX = cx;
+            lastPanY = cy;
+            if (Math.hypot(dx, dy) < 0.5) return;
+            var rad = -bearingDeg * (Math.PI / 180);
+            var localDx = dx * Math.cos(rad) - dy * Math.sin(rad);
+            var localDy = dx * Math.sin(rad) + dy * Math.cos(rad);
+            map.panBy([-localDx, -localDy], { animate: false });
+          }
+        }, { passive: false });
+
+        function endMultiTouch(e) {
+          if (e.touches.length === 0) {
+            var wasTwo = mode === 'two';
+            if (wasTwo) {
+              beginGestureSettleWindow();
+              commitVisualPinchToLeaflet();
+            }
+            mode = 'none';
+            touch0Id = null;
+            touch1Id = null;
+            isPinchingGesture = false;
+            if (Math.abs(bearingDeg) < 0.25 && Math.abs(pitchDeg) < 0.4) {
+              if (map.dragging && !map.dragging.enabled()) map.dragging.enable();
+            }
+            if (wasTwo) {
+              emitCompass(true);
+              flushDeferredOverlays();
+            }
+          } else if (e.touches.length === 1) {
+            if (mode === 'two') {
+              beginGestureSettleWindow();
+              commitVisualPinchToLeaflet();
+              isPinchingGesture = false;
+              touch0Id = null;
+              touch1Id = null;
+              emitCompass(true);
+              flushDeferredOverlays();
+            }
+            if (Math.abs(bearingDeg) >= 0.5 || Math.abs(pitchDeg) >= 0.5) {
+              mode = 'one-rotated';
+              lastPanX = e.touches[0].clientX;
+              lastPanY = e.touches[0].clientY;
+            } else {
+              // Ignore trailing single-finger drift immediately after lifting one pinch finger
+              mode = 'locked-after-pinch';
+              cancelLeafletDrag();
+            }
+          }
+        }
+
+        viewportEl.addEventListener('touchend', endMultiTouch, { passive: true });
+        viewportEl.addEventListener('touchcancel', endMultiTouch, { passive: true });
+      })();
+
+      var currentLayer = satelliteLayer;
+      currentLayer.addTo(map);
+      var latestState = null;
+      var lastCommandNonce = -1;
+      var hasAppliedInitialCenter = false;
+      var lastAutoFitSig = null;
+
+      // Incremental overlay handles (prevents clearLayers() flicker on GPS ticks/zooms)
+      var accuracyCircleLayer = null;
+      var routeLayerItems = [];
+      var lastRoutesSig = '';
+      var startMarkerLayer = null;
+      var destMarkerLayer = null;
+      var destLatLngSig = '';
+      var memberMarkersById = {};
+      var spiderLines = [];
+      var clusterMarkers = [];
+      var lastClusterZoomBucket = Math.round(map.getZoom());
+
+      map.on('zoomend', function () {
+        if (isPinchingGesture || !latestState) return;
+        var nextBucket = Math.round(map.getZoom());
+        if (nextBucket === lastClusterZoomBucket) return;
+        lastClusterZoomBucket = nextBucket;
+        if (zoomReclusterTimer) {
+          clearTimeout(zoomReclusterTimer);
+        }
+        zoomReclusterTimer = setTimeout(function () {
+          zoomReclusterTimer = null;
+          if (!isPinchingGesture && latestState) {
+            syncOverlays(latestState, true);
+          }
+        }, 120);
+      });
+
+      function applyMapTypeAndTheme(state) {
+        var isSat = state.mapType !== 'standard';
+        document.body.className = isSat ? 'satellite' : (state.isDark ? 'dark' : 'light');
+        var nextLayer = isSat ? satelliteLayer : standardLayer;
+        if (currentLayer !== nextLayer) {
+          if (map.hasLayer(currentLayer)) {
+            map.removeLayer(currentLayer);
+          }
+          currentLayer = nextLayer;
+          currentLayer.addTo(map);
+          tileFailureStreak = 0;
+          setTileWarning(false);
+        }
+      }
+
+      function statusColor(status, isSharing) {
+        if (!isSharing || status === 'SHARING_DISABLED') return '#9A9EA4';
+        if (status === 'LIVE') return '#2E7D4F';
+        if (status === 'STALE' || status === 'BUFFERED') return '#C78A3B';
+        return '#8B8F95';
+      }
+
+      function approxMeters(lat1, lng1, lat2, lng2) {
+        var R = 6371000;
+        var rad = Math.PI / 180;
+        var dLat = (lat2 - lat1) * rad;
+        var dLng = (lng2 - lng1) * rad;
+        var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+          Math.cos(lat1 * rad) * Math.cos(lat2 * rad) *
+          Math.sin(dLng / 2) * Math.sin(dLng / 2);
+        return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+      }
+
+      function buildMarkerLayout(markers) {
+        var zoom = map.getZoom();
+        var visited = {};
+        var clusters = [];
+        var singles = [];
+        var pixelThreshold = markers.length >= 8
+          ? (zoom <= 15 ? 42 : 20)
+          : (zoom < 14 ? 36 : 26);
+
+        var projected = markers.map(function (m) {
+          return { m: m, pt: map.project([m.lat, m.lng], zoom) };
+        });
+
+        for (var i = 0; i < projected.length; i += 1) {
+          var seed = projected[i];
+          if (visited[seed.m.userId]) continue;
+          visited[seed.m.userId] = true;
+          var group = [seed];
+          for (var j = i + 1; j < projected.length; j += 1) {
+            var other = projected[j];
+            if (visited[other.m.userId]) continue;
+            var pxDist = Math.hypot(seed.pt.x - other.pt.x, seed.pt.y - other.pt.y);
+            var meters = approxMeters(seed.m.lat, seed.m.lng, other.m.lat, other.m.lng);
+            if (pxDist <= pixelThreshold || meters <= 45) {
+              visited[other.m.userId] = true;
+              group.push(other);
+            }
+          }
+          if (group.length === 1) {
+            singles.push({ m: group[0].m, renderLat: group[0].m.lat, renderLng: group[0].m.lng, spiderfied: false });
+          } else if (zoom < 15 || group.length >= 5) {
+            var avgLat = group.reduce(function (s, x) { return s + x.m.lat; }, 0) / group.length;
+            var avgLng = group.reduce(function (s, x) { return s + x.m.lng; }, 0) / group.length;
+            clusters.push({
+              lat: avgLat,
+              lng: avgLng,
+              color: group[0].m.color || '#2B2D2F',
+              members: group.map(function (x) { return x.m; })
+            });
+          } else {
+            group.sort(function (a, b) { return String(a.m.userId).localeCompare(String(b.m.userId)); });
+            var cLat = group.reduce(function (s, x) { return s + x.m.lat; }, 0) / group.length;
+            var cLng = group.reduce(function (s, x) { return s + x.m.lng; }, 0) / group.length;
+            var cPt = map.project([cLat, cLng], zoom);
+            var radPx = group.length === 2 ? 32 : 42;
+            group.forEach(function (entry, idx) {
+              var angle = (2 * Math.PI * idx) / group.length - Math.PI / 2;
+              var offsetLatLng = map.unproject(L.point(cPt.x + radPx * Math.cos(angle), cPt.y + radPx * Math.sin(angle)), zoom);
+              singles.push({
+                m: entry.m,
+                renderLat: offsetLatLng.lat,
+                renderLng: offsetLatLng.lng,
+                anchorLat: cLat,
+                anchorLng: cLng,
+                spiderfied: true
+              });
+            });
+          }
+        }
+        return { clusters: clusters, singles: singles };
+      }
+
+      function collectBoundsPoints(state) {
+        var pts = [];
+        (state.markers || []).forEach(function (m) {
+          pts.push([m.lat, m.lng]);
+        });
+        if (pts.length === 0 && state.currentUser) {
+          pts.push([state.currentUser.lat, state.currentUser.lng]);
+        }
+        if (state.destination) {
+          pts.push([state.destination.lat, state.destination.lng]);
+        }
+        (state.routes || []).forEach(function (r) {
+          var coords = r.coordinates || [];
+          var step = Math.max(1, Math.floor(coords.length / 10));
+          for (var i = 0; i < coords.length; i += step) {
+            pts.push([coords[i][0], coords[i][1]]);
+          }
+          if (coords.length > 0) {
+            pts.push([coords[coords.length - 1][0], coords[coords.length - 1][1]]);
+          }
+        });
+        return pts;
+      }
+
+      function fitPoints(pts, state, animated) {
+        if (!pts || pts.length === 0) return;
+        if (pts.length === 1) {
+          map.setView(pts[0], 16, { animate: Boolean(animated) });
+          return;
+        }
+        var extraX = stageEl && viewportEl ? Math.max(0, (stageEl.clientWidth - viewportEl.clientWidth) * 0.5) : 0;
+        var extraY = stageEl && viewportEl ? Math.max(0, (stageEl.clientHeight - viewportEl.clientHeight) * 0.5) : 0;
+        var padBottom = Math.max(110, Math.round((state && state.bottomPadding) || 120) + 28);
+        map.fitBounds(L.latLngBounds(pts), {
+          paddingTopLeft: [extraX + 36, extraY + 112],
+          paddingBottomRight: [extraX + 36, extraY + padBottom],
+          maxZoom: 17,
+          animate: Boolean(animated)
+        });
+      }
+
+      function computeRoutesSig(routes) {
+        return (routes || []).map(function (r) {
+          var c = r.coordinates || [];
+          var first = c[0] ? c[0][0].toFixed(5) + ',' + c[0][1].toFixed(5) : '';
+          var last = c[c.length - 1] ? c[c.length - 1][0].toFixed(5) + ',' + c[c.length - 1][1].toFixed(5) : '';
+          return r.userId + '|' + c.length + '|' + (r.color || '') + '|' + (r.isSelected !== false ? '1' : '0') + '|' + first + '|' + last;
+        }).join(';');
+      }
+
+      function memberVisualSig(m, isSelected) {
+        return [
+          m.name || '',
+          m.initials || '',
+          m.profileImageUrl || '',
+          m.color || '',
+          m.status || '',
+          m.isSharing ? '1' : '0',
+          m.isCurrentUser ? '1' : '0',
+          isSelected ? '1' : '0'
+        ].join('|');
+      }
+
+      function buildMemberIcon(m, isSelected) {
+        var ringColor = m.isCurrentUser ? '#2E7D4F' : (m.color || '#2B2D2F');
+        var selClass = isSelected ? 'fmc-ring selected' : 'fmc-ring';
+        var safeInitials = escapeHtml(m.initials || '?');
+        var avatarHtml = m.profileImageUrl
+          ? '<img src="' + escapeHtml(m.profileImageUrl) + '" data-initials="' + safeInitials + '" alt="" onerror="var p=this.parentNode;if(p){p.textContent=this.getAttribute(\'data-initials\')||\'?\';}" />'
+          : safeInitials;
+        var dotColor = statusColor(m.status, m.isSharing);
+        var labelText = m.isCurrentUser ? 'You (GPS)' : m.name;
+        var iconHtml =
+          '<div class="fmc-pin-wrap">' +
+            '<div class="' + selClass + '" style="border-color:' + escapeHtml(ringColor) + ';">' +
+              '<div class="fmc-avatar" style="background:' + escapeHtml(ringColor) + ';">' + avatarHtml + '</div>' +
+              '<div class="fmc-status-dot" style="background:' + escapeHtml(dotColor) + ';"></div>' +
+            '</div>' +
+            '<div class="fmc-label">' + escapeHtml(labelText) + '</div>' +
+          '</div>';
+        return L.divIcon({ className: 'fmc-div-icon', html: iconHtml });
+      }
+
+      function syncOverlays(state, forceRecluster) {
+        if (!state) return;
+
+        // 1. Update GPS accuracy ring in-place
+        if (state.currentUser && state.currentUser.accuracy > 0) {
+          var ringColor = state.mapType !== 'standard' ? 'rgba(255,255,255,0.85)' : 'rgba(120,149,121,0.75)';
+          if (!accuracyCircleLayer) {
+            accuracyCircleLayer = L.circle([state.currentUser.lat, state.currentUser.lng], {
+              radius: state.currentUser.accuracy,
+              color: ringColor,
+              weight: 1.75,
+              fillColor: 'rgba(120,149,121,0.20)',
+              fillOpacity: 0.42
+            }).addTo(map);
+          } else {
+            accuracyCircleLayer.setLatLng([state.currentUser.lat, state.currentUser.lng]);
+            accuracyCircleLayer.setRadius(state.currentUser.accuracy);
+            accuracyCircleLayer.setStyle({ color: ringColor });
+          }
+        } else if (accuracyCircleLayer) {
+          map.removeLayer(accuracyCircleLayer);
+          accuracyCircleLayer = null;
+        }
+
+        // 2. Update route polylines ONLY when routes actually changed
+        var routesSig = computeRoutesSig(state.routes);
+        if (routesSig !== lastRoutesSig) {
+          lastRoutesSig = routesSig;
+          routeLayerItems.forEach(function (layer) { map.removeLayer(layer); });
+          routeLayerItems = [];
+
+          var routesIndexed = (state.routes || []).map(function (r, idx) {
+            return { r: r, idx: idx };
+          }).sort(function (a, b) {
+            return (a.r.isSelected !== false ? 1 : 0) - (b.r.isSelected !== false ? 1 : 0);
+          });
+
+          routesIndexed.forEach(function (entry) {
+            var route = entry.r;
+            var idx = entry.idx;
+            if (!route.coordinates || route.coordinates.length === 0) return;
+            var isSelected = route.isSelected !== false;
+
+            var casing = L.polyline(route.coordinates, {
+              color: '#FFFFFF',
+              weight: isSelected ? 9 : 6,
+              opacity: isSelected ? 0.85 : 0.42,
+              lineCap: 'round',
+              lineJoin: 'round'
+            }).addTo(map);
+            routeLayerItems.push(casing);
+
+            var poly = L.polyline(route.coordinates, {
+              color: route.color || '#2979FF',
+              weight: isSelected ? 5.5 : 3.5,
+              opacity: isSelected ? 0.98 : 0.72,
+              dashArray: isSelected ? null : '8 6',
+              lineCap: 'round',
+              lineJoin: 'round'
+            }).addTo(map);
+            poly.on('click', function () {
+              postToNative({ type: 'selectRoute', routeIndex: idx });
+            });
+            routeLayerItems.push(poly);
+          });
+        }
+
+        // 3. Destination & start pin in-place updates
+        var primaryRoute = (state.routes || []).find(function (r) { return r.isSelected !== false; }) || (state.routes || [])[0];
+        var nextDestSig = state.destination
+          ? [
+              state.destination.name || '',
+              state.destination.lat.toFixed(6),
+              state.destination.lng.toFixed(6),
+              primaryRoute && primaryRoute.coordinates && primaryRoute.coordinates[0]
+                ? primaryRoute.coordinates[0][0].toFixed(5) + ',' + primaryRoute.coordinates[0][1].toFixed(5)
+                : ''
+            ].join('|')
+          : '';
+        if (nextDestSig !== destLatLngSig) {
+          destLatLngSig = nextDestSig;
+          if (startMarkerLayer) { map.removeLayer(startMarkerLayer); startMarkerLayer = null; }
+          if (destMarkerLayer) { map.removeLayer(destMarkerLayer); destMarkerLayer = null; }
+          if (state.destination) {
+            if (primaryRoute && primaryRoute.coordinates && primaryRoute.coordinates.length > 0) {
+              var sp = primaryRoute.coordinates[0];
+              startMarkerLayer = L.marker([sp[0], sp[1]], {
+                interactive: false,
+                icon: L.divIcon({
+                  className: 'fmc-div-icon',
+                  html: '<div class="fmc-start-wrap"><div class="fmc-start-dot"></div><div class="fmc-start-badge">Start</div></div>'
+                })
+              }).addTo(map);
+            }
+            var destIcon = L.divIcon({
+              className: 'fmc-div-icon',
+              html: '<div class="fmc-dest-wrap"><div class="fmc-dest-pill">' + escapeHtml(state.destination.name || 'Destination') + '</div><div class="fmc-dest-stem"></div></div>'
+            });
+            destMarkerLayer = L.marker([state.destination.lat, state.destination.lng], {
+              icon: destIcon,
+              zIndexOffset: 900
+            }).addTo(map);
+            destMarkerLayer.on('click', function () {
+              postToNative({ type: 'pressDestination' });
+            });
+          }
+        }
+
+        // 4. Incremental member markers + spiderfies + clusters
+        spiderLines.forEach(function (l) { map.removeLayer(l); });
+        spiderLines = [];
+        clusterMarkers.forEach(function (c) { map.removeLayer(c); });
+        clusterMarkers = [];
+
+        var layout = buildMarkerLayout(state.markers || []);
+
+        layout.clusters.forEach(function (cl) {
+          var initialsPreview = cl.members.slice(0, 2).map(function (x) { return escapeHtml(x.initials || '?'); }).join('·');
+          var clIcon = L.divIcon({
+            className: 'fmc-div-icon',
+            html: '<div class="fmc-cluster" style="background:' + escapeHtml(cl.color) + ';">' + cl.members.length + ' · ' + initialsPreview + '</div>'
+          });
+          var clMarker = L.marker([cl.lat, cl.lng], {
+            icon: clIcon,
+            zIndexOffset: 760
+          }).addTo(map);
+          clMarker.on('click', function () {
+            postToNative({
+              type: 'selectCluster',
+              memberIds: cl.members.map(function (x) { return x.userId; })
+            });
+          });
+          clusterMarkers.push(clMarker);
+        });
+
+        var activeSingleIds = {};
+        layout.singles.forEach(function (item) {
+          var m = item.m;
+          activeSingleIds[m.userId] = true;
+          if (item.spiderfied && typeof item.anchorLat === 'number' && typeof item.anchorLng === 'number') {
+            var sl = L.polyline([[item.anchorLat, item.anchorLng], [item.renderLat, item.renderLng]], {
+              color: state.mapType !== 'standard' ? 'rgba(255,255,255,0.85)' : '#63666A',
+              weight: 1.75,
+              dashArray: '4 4'
+            }).addTo(map);
+            spiderLines.push(sl);
+          }
+
+          var isSelected = state.selectedUserId === m.userId;
+          var visSig = memberVisualSig(m, isSelected);
+          var zOffset = isSelected ? 850 : (m.isCurrentUser ? 700 : 500);
+          var existingEntry = memberMarkersById[m.userId];
+          if (existingEntry) {
+            existingEntry.marker.setLatLng([item.renderLat, item.renderLng]);
+            existingEntry.marker.setZIndexOffset(zOffset);
+            if (existingEntry.visSig !== visSig) {
+              existingEntry.marker.setIcon(buildMemberIcon(m, isSelected));
+              existingEntry.visSig = visSig;
+            }
+          } else {
+            var created = L.marker([item.renderLat, item.renderLng], {
+              icon: buildMemberIcon(m, isSelected),
+              zIndexOffset: zOffset
+            }).addTo(map);
+            created.on('click', (function (uid) {
+              return function () {
+                postToNative({ type: 'selectMember', userId: uid });
+              };
+            })(m.userId));
+            memberMarkersById[m.userId] = { marker: created, visSig: visSig };
+          }
+        });
+
+        Object.keys(memberMarkersById).forEach(function (uid) {
+          if (!activeSingleIds[uid]) {
+            map.removeLayer(memberMarkersById[uid].marker);
+            delete memberMarkersById[uid];
+          }
+        });
+      }
+
+      var lastOverlayStateStr = null;
+
+      window.__findmycrewUpdateState = function (jsonStr) {
+        try {
+          var next = JSON.parse(jsonStr);
+          latestState = next;
+          applyMapTypeAndTheme(next);
+          if (!isPinchingGesture && jsonStr !== lastOverlayStateStr) {
+            lastOverlayStateStr = jsonStr;
+            syncOverlays(next, false);
+          }
+
+          if (!hasAppliedInitialCenter) {
+            hasAppliedInitialCenter = true;
+            if (next.autoFitSig && next.autoFitSig !== 'none') {
+              lastAutoFitSig = next.autoFitSig;
+            }
+            var pts = collectBoundsPoints(next);
+            if (pts.length > 0) {
+              fitPoints(pts, next, false);
+            } else if (next.initialCenter) {
+              map.setView([next.initialCenter.lat, next.initialCenter.lng], 15, { animate: false });
+            }
+          }
+
+          if (next.autoFitSig && next.autoFitSig !== 'none' && next.autoFitSig !== lastAutoFitSig) {
+            lastAutoFitSig = next.autoFitSig;
+            fitPoints(collectBoundsPoints(next), next, true);
+          }
+        } catch (e) {}
+      };
+
+      window.__findmycrewRunCommand = function (jsonStr) {
+        try {
+          var cmd = JSON.parse(jsonStr);
+          if (!cmd || cmd.nonce === lastCommandNonce) return;
+          lastCommandNonce = cmd.nonce;
+          if (cmd.action === 'zoomIn') {
+            map.setZoom(Math.min(20, map.getZoom() + 1), { animate: false });
+            if (latestState) syncOverlays(latestState, true);
+          } else if (cmd.action === 'zoomOut') {
+            map.setZoom(Math.max(2, map.getZoom() - 1), { animate: false });
+            if (latestState) syncOverlays(latestState, true);
+          } else if (cmd.action === 'focusLocation' && typeof cmd.lat === 'number' && typeof cmd.lng === 'number') {
+            map.panTo([cmd.lat, cmd.lng], { animate: true, duration: 0.25 });
+            if (map.getZoom() < 15.5) {
+              map.setZoom(16, { animate: false });
+            }
+          } else if (cmd.action === 'followLocation' && typeof cmd.lat === 'number' && typeof cmd.lng === 'number') {
+            var targetZoom = typeof cmd.zoom === 'number' ? cmd.zoom : Math.max(map.getZoom(), 17.5);
+            var targetLatLng = [cmd.lat, cmd.lng];
+            if (typeof cmd.bearing === 'number' && isFinite(cmd.bearing)) {
+              var nextTargetBear = normalizeBearing(-cmd.bearing);
+              var deltaB = shortestAngleDelta(nextTargetBear, bearingDeg);
+              bearingDeg = normalizeBearing(bearingDeg + deltaB);
+              pitchDeg = typeof cmd.pitch === 'number' ? Math.max(0, Math.min(52, cmd.pitch)) : 34;
+
+              // Shift target center forward along clockwise heading so user sits near bottom-center
+              if (cmd.isNavigation !== false && viewportEl) {
+                var offsetPx = Math.min(200, Math.max(96, Math.round(viewportEl.clientHeight * 0.20)));
+                var hRad = (cmd.bearing * Math.PI) / 180;
+                var dxPx = Math.sin(hRad) * offsetPx;
+                var dyPx = -Math.cos(hRad) * offsetPx;
+                var userPt = map.project(targetLatLng, targetZoom);
+                var shifted = map.unproject(L.point(userPt.x + dxPx, userPt.y + dyPx), targetZoom);
+                targetLatLng = [shifted.lat, shifted.lng];
+              }
+
+              applyStageTransform(true);
+              emitCompass(true);
+            }
+            map.setView(targetLatLng, targetZoom, { animate: false });
+          } else if (cmd.action === 'resetNorth') {
+            bearingDeg = 0;
+            pitchDeg = 0;
+            applyStageTransform(true);
+            emitCompass(true);
+          } else if (cmd.action === 'fitAll' && latestState) {
+            var fitState = typeof cmd.bottomPadding === 'number'
+              ? Object.assign({}, latestState, { bottomPadding: cmd.bottomPadding })
+              : latestState;
+            fitPoints(collectBoundsPoints(latestState), fitState, true);
+          }
+        } catch (e) {}
+      };
+
+      map.whenReady(function () {
+        postToNative({ type: 'mapReady' });
+      });
+    })();
+  </script>
+</body>
+</html>

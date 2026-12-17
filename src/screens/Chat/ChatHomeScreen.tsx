@@ -22,6 +22,7 @@ import { Ionicons } from '@expo/vector-icons';
 import {
   Avatar,
   ChatConnectionBanner,
+  ChatListSkeleton,
   EmptyState,
   MockBanner,
   ScreenContainer,
@@ -29,9 +30,13 @@ import {
   SecondaryButton,
 } from '../../components';
 import { AppTheme, radius, spacing } from '../../theme';
-import { ChatRoomSummary, MainTabParamList, RootStackParamList } from '../../types';
+import {
+  ChatRoomSummary,
+  EMPTY_USER_PROFILE,
+  MainTabParamList,
+  RootStackParamList,
+} from '../../types';
 import { useAuth, useChat, useCrew, useTheme } from '../../hooks';
-import { MOCK_CURRENT_USER } from '../../mock';
 import { getApiErrorBannerTitle } from '../../services';
 import { formatShortTime } from '../../utils';
 
@@ -94,7 +99,7 @@ export const ChatHomeScreen: React.FC = () => {
   const scrollOffsetRef = useRef(0);
   const webTouchStartYRef = useRef<number | null>(null);
 
-  const activeUser = user ?? MOCK_CURRENT_USER;
+  const activeUser = user ?? EMPTY_USER_PROFILE;
 
   useFocusEffect(
     useCallback(() => {
@@ -217,8 +222,13 @@ export const ChatHomeScreen: React.FC = () => {
       ? 'You: '
       : `${lastMsg.senderName.split(' ')[0]}: `;
 
+    const isDeletedLast = Boolean(lastMsg?.deletedForEveryone);
     const formattedMsgBody = !lastMsg
       ? ''
+      : isDeletedLast
+      ? 'This message was deleted'
+      : lastMsg.messageType === 'DESTINATION'
+      ? `Destination · ${lastMsg.placeLabel ?? lastMsg.content}`
       : lastMsg.messageType === 'LOCATION_PIN'
       ? `${lastMsg.placeLabel ?? 'Shared a pin'} — ${lastMsg.content}`
       : lastMsg.messageType === 'IMAGE'
@@ -398,8 +408,7 @@ export const ChatHomeScreen: React.FC = () => {
 
       {isLoadingRooms && effectiveRooms.length === 0 ? (
         <View style={styles.loadingState} testID="chat-rooms-loading">
-          <ActivityIndicator size="small" color={theme.colors.accentPrimary} />
-          <Text style={styles.loadingText}>Loading your crew conversations...</Text>
+          <ChatListSkeleton />
         </View>
       ) : (
         <View style={styles.listWrap} {...webTouchProps}>
@@ -538,13 +547,13 @@ const createStyles = (theme: AppTheme) =>
     },
     listContent: {
       paddingHorizontal: spacing.pageMargin,
-      paddingBottom: spacing.xl,
+      paddingBottom: 112,
     },
     emptyListContent: {
       flexGrow: 1,
       justifyContent: 'center',
       paddingHorizontal: spacing.pageMargin,
-      paddingBottom: spacing.xl,
+      paddingBottom: 112,
     },
     rowDivider: {
       height: 1,

@@ -11,9 +11,18 @@
 -keep class com.swmansion.reanimated.** { *; }
 -keep class com.facebook.react.turbomodule.** { *; }
 
-# FindMyCrew Phase 7/8 native background tracking service, WorkManager, BootReceiver & RN bridge
+# FindMyCrew Phase 7/8 native background tracking service, media saver, map tile WebView, WorkManager, BootReceiver & RN bridge
 -keep class com.findmycrew.app.location.** { *; }
+-keep class com.findmycrew.app.media.** { *; }
+-keep class com.findmycrew.app.map.** { *; }
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
 -keepclassmembers class com.findmycrew.app.location.FindMyCrewLocationModule {
+    @com.facebook.react.bridge.ReactMethod public *;
+}
+-keepclassmembers class com.findmycrew.app.media.FindMyCrewMediaModule {
     @com.facebook.react.bridge.ReactMethod public *;
 }
 
@@ -37,5 +46,7 @@
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 -keep class androidx.work.WorkerParameters { *; }
+-keep class * extends androidx.room.RoomOpenHelper$Delegate { *; }
+-keep class androidx.sqlite.** { *; }
 
 # Add any project specific keep options here:

@@ -1,13 +1,16 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import {
+  createNavigationContainerRef,
   DarkTheme,
   DefaultTheme,
+  LinkingOptions,
   NavigationContainer,
   Theme,
 } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import {
+  ChangePasswordScreen,
   CreateJoinRoomScreen,
   CreateRoomScreen,
   ForgotPasswordScreen,
@@ -15,23 +18,49 @@ import {
   JoinRoomScreen,
   LoginScreen,
   MemberDetailsScreen,
+  MessageInfoScreen,
   NotificationsScreen,
   OnboardingScreen,
   RegisterScreen,
+  ResetPasswordScreen,
   RoomChatScreen,
   RoomDetailsScreen,
   RoomMembersScreen,
   SettingsScreen,
+  AboutScreen,
   SplashScreen,
 } from '../screens';
 import { RootStackParamList } from '../types';
-import { useTheme } from '../hooks';
+import { useAuth, useTheme } from '../hooks';
 import { MainTabsNavigator } from './MainTabsNavigator';
+import { WebAppInstallBanner } from '../components/common/WebAppInstallBanner';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
+const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
 export const RootNavigator: React.FC = () => {
   const { theme } = useTheme();
+  const { isAuthenticated, isRestoringSession } = useAuth();
+  const wasAuthenticatedRef = useRef(isAuthenticated);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      wasAuthenticatedRef.current = true;
+      return;
+    }
+    if (!isRestoringSession && wasAuthenticatedRef.current) {
+      wasAuthenticatedRef.current = false;
+      if (navigationRef.isReady()) {
+        const currentRoute = navigationRef.getCurrentRoute()?.name;
+        if (currentRoute !== 'Login') {
+          navigationRef.reset({
+            index: 0,
+            routes: [{ name: 'Login' }],
+          });
+        }
+      }
+    }
+  }, [isAuthenticated, isRestoringSession]);
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
@@ -63,8 +92,42 @@ export const RootNavigator: React.FC = () => {
     };
   }, [theme]);
 
+  const linking = useMemo<LinkingOptions<RootStackParamList>>(() => {
+    const prefixes = new Set<string>([
+      'findmycrew://',
+      'https://findmycrew.app',
+      'http://localhost:8081',
+    ]);
+    const configuredFrontendUrl =
+      process.env.EXPO_PUBLIC_FRONTEND_URL?.trim();
+    if (configuredFrontendUrl) {
+      prefixes.add(configuredFrontendUrl.replace(/\/+$/, ''));
+    }
+    if (
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      window.location?.origin &&
+      window.location.origin !== 'null'
+    ) {
+      prefixes.add(window.location.origin);
+    }
+
+    return {
+      prefixes: Array.from(prefixes),
+      config: {
+        screens: {
+          Login: 'login',
+          Register: 'register',
+          ForgotPassword: 'forgot-password',
+          ResetPassword: 'reset-password',
+          About: 'about',
+        },
+      },
+    };
+  }, []);
+
   const navigatorContent = (
-    <NavigationContainer theme={navTheme}>
+    <NavigationContainer ref={navigationRef} linking={linking} theme={navTheme}>
       <Stack.Navigator
         initialRouteName="Splash"
         screenOptions={{
@@ -90,6 +153,8 @@ export const RootNavigator: React.FC = () => {
         />
         <Stack.Screen name="Register" component={RegisterScreen} />
         <Stack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
+        <Stack.Screen name="ResetPassword" component={ResetPasswordScreen} />
+        <Stack.Screen name="ChangePassword" component={ChangePasswordScreen} />
         <Stack.Screen
           name="MainTabs"
           component={MainTabsNavigator}
@@ -100,11 +165,13 @@ export const RootNavigator: React.FC = () => {
         <Stack.Screen name="JoinRoom" component={JoinRoomScreen} />
         <Stack.Screen name="RoomDetails" component={RoomDetailsScreen} />
         <Stack.Screen name="RoomChat" component={RoomChatScreen} />
+        <Stack.Screen name="MessageInfo" component={MessageInfoScreen} />
         <Stack.Screen name="RoomMembers" component={RoomMembersScreen} />
         <Stack.Screen name="InviteFriends" component={InviteFriendsScreen} />
         <Stack.Screen name="Notifications" component={NotificationsScreen} />
         <Stack.Screen name="MemberDetails" component={MemberDetailsScreen} />
         <Stack.Screen name="Settings" component={SettingsScreen} />
+        <Stack.Screen name="About" component={AboutScreen} />
       </Stack.Navigator>
     </NavigationContainer>
   );
@@ -126,7 +193,8 @@ export const RootNavigator: React.FC = () => {
             },
           ]}
         >
-          {navigatorContent}
+          <WebAppInstallBanner />
+          <View style={styles.webNavigatorBody}>{navigatorContent}</View>
         </View>
       </View>
     );
@@ -148,5 +216,8 @@ const styles = StyleSheet.create({
     borderLeftWidth: 1,
     borderRightWidth: 1,
     overflow: 'hidden',
+  },
+  webNavigatorBody: {
+    flex: 1,
   },
 });

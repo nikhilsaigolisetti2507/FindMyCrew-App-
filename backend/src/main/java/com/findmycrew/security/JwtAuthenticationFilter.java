@@ -67,6 +67,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 }
                 UUID userId = UUID.fromString(claims.getSubject());
                 UserPrincipal principal = userDetailsService.loadUserById(userId);
+                String activeSessionId = principal.getActiveSessionId();
+                if (activeSessionId == null || activeSessionId.isBlank()) {
+                    request.setAttribute(AUTH_ERROR_CODE_ATTR, "TOKEN_REVOKED");
+                    SecurityContextHolder.clearContext();
+                    filterChain.doFilter(request, response);
+                    return;
+                }
+                String tokenSessionId = jwtService.extractSessionId(claims);
+                if (tokenSessionId == null || !activeSessionId.equals(tokenSessionId)) {
+                    request.setAttribute(AUTH_ERROR_CODE_ATTR, "SESSION_REPLACED");
+                    SecurityContextHolder.clearContext();
+                    filterChain.doFilter(request, response);
+                    return;
+                }
                 UsernamePasswordAuthenticationToken authToken =
                     new UsernamePasswordAuthenticationToken(
                         principal,

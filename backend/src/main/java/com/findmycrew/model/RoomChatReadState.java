@@ -43,6 +43,9 @@ public class RoomChatReadState {
     @Column(name = "last_read_seq", nullable = false)
     private long lastReadSeq = 0L;
 
+    @Column(name = "cleared_before_seq", nullable = false)
+    private long clearedBeforeSeq = 0L;
+
     @Column(name = "last_read_message_id")
     private UUID lastReadMessageId;
 
@@ -96,6 +99,14 @@ public class RoomChatReadState {
 
     public void setLastReadSeq(long lastReadSeq) {
         this.lastReadSeq = lastReadSeq;
+    }
+
+    public long getClearedBeforeSeq() {
+        return clearedBeforeSeq;
+    }
+
+    public void setClearedBeforeSeq(long clearedBeforeSeq) {
+        this.clearedBeforeSeq = clearedBeforeSeq;
     }
 
     public UUID getLastReadMessageId() {

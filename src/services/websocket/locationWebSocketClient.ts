@@ -9,6 +9,7 @@ import {
   LocationBroadcastEventDto,
   LocationShareStartRequestDto,
   LocationUpdateRequestDto,
+  NotificationItem,
   RoomChatEvent,
   SendRoomMessageRequest,
   WebSocketConnectionState,
@@ -29,6 +30,16 @@ export type StompErrorListener = (error: {
   code?: string;
   message: string;
 }) => void;
+export interface SessionReplacedEvent {
+  eventType: 'SESSION_REPLACED';
+  userId?: string;
+  activeSessionId?: string;
+  previousSessionId?: string;
+  message: string;
+  timestamp?: string;
+}
+export type SessionReplacedListener = (event: SessionReplacedEvent) => void;
+export type UserNotificationListener = (notification: NotificationItem) => void;
 
 export interface LocationWebSocketClientOptions {
   getBrokerUrl?: () => string;
@@ -130,11 +141,17 @@ export class LocationWebSocketClient {
   private readonly ignoringCloseClients = new WeakSet<Client>();
   private readonly stateListeners = new Set<ConnectionStateListener>();
   private readonly errorListeners = new Set<StompErrorListener>();
+  private readonly sessionReplacedListeners = new Set<SessionReplacedListener>();
+  private readonly userNotificationListeners = new Set<UserNotificationListener>();
   private readonly roomListeners = new Map<string, Set<RoomLocationEventHandler>>();
   private readonly activeStompSubs = new Map<string, StompSubscription>();
   private readonly chatListeners = new Map<string, Set<RoomChatEventHandler>>();
   private readonly activeChatStompSubs = new Map<string, StompSubscription>();
   private userErrorSub: StompSubscription | null = null;
+  private userSessionSub: StompSubscription | null = null;
+  private userNotificationSub: StompSubscription | null = null;
+  private currentUserId: string | null = null;
+  private currentSessionId: string | null = null;
 
   constructor(options: LocationWebSocketClientOptions = {}) {
     this.getBrokerUrl = options.getBrokerUrl ?? resolveWsBaseUrl;
@@ -201,7 +218,9 @@ export class LocationWebSocketClient {
         !this.manualDisconnect &&
         (this.shouldAutoReconnect ||
           this.roomListeners.size > 0 ||
-          this.chatListeners.size > 0) &&
+          this.chatListeners.size > 0 ||
+          ((this.sessionReplacedListeners.size > 0 || this.userNotificationListeners.size > 0) &&
+            this.currentUserId != null)) &&
         !this.isConnected()
       ) {
         this.connect().catch(() => undefined);
@@ -222,6 +241,58 @@ export class LocationWebSocketClient {
     return () => {
       this.errorListeners.delete(listener);
     };
+  }
+
+  subscribeSessionReplaced(listener: SessionReplacedListener): () => void {
+    this.sessionReplacedListeners.add(listener);
+    return () => {
+      this.sessionReplacedListeners.delete(listener);
+    };
+  }
+
+  subscribeUserNotifications(listener: UserNotificationListener): () => void {
+    this.userNotificationListeners.add(listener);
+    return () => {
+      this.userNotificationListeners.delete(listener);
+    };
+  }
+
+  private emitUserNotification(notification: NotificationItem) {
+    this.userNotificationListeners.forEach((listener) => {
+      try {
+        listener(notification);
+      } catch {
+        // Isolate subscriber failures
+      }
+    });
+  }
+
+  private emitSessionReplaced(event: SessionReplacedEvent) {
+    this.sessionReplacedListeners.forEach((listener) => {
+      try {
+        listener(event);
+      } catch {
+        // Isolate subscriber failures
+      }
+    });
+  }
+
+  private updateIdentityFromToken(token: string | null) {
+    if (!token) {
+      return;
+    }
+    const payload = decodeJwtPayload(token);
+    if (!payload) {
+      return;
+    }
+    if (typeof payload.sub === 'string' && payload.sub) {
+      this.currentUserId = payload.sub;
+    }
+    if (typeof payload.sid === 'string' && payload.sid) {
+      this.currentSessionId = payload.sid;
+    } else {
+      this.currentSessionId = null;
+    }
   }
 
   private setState(next: WebSocketConnectionState) {
@@ -254,6 +325,24 @@ export class LocationWebSocketClient {
   }
 
   private clearActiveSubscriptions() {
+    if (this.userSessionSub) {
+      try {
+        this.userSessionSub.unsubscribe();
+      } catch {
+        // ignore unsubscribe during teardown
+      }
+      this.userSessionSub = null;
+    }
+
+    if (this.userNotificationSub) {
+      try {
+        this.userNotificationSub.unsubscribe();
+      } catch {
+        // ignore unsubscribe during teardown
+      }
+      this.userNotificationSub = null;
+    }
+
     if (this.userErrorSub) {
       try {
         this.userErrorSub.unsubscribe();
@@ -285,15 +374,20 @@ export class LocationWebSocketClient {
   private async resolveUsableToken(forceRefresh = false): Promise<string | null> {
     const currentToken = await this.getAuthToken();
     if (!forceRefresh && currentToken && !isJwtExpiredOrExpiringSoon(currentToken)) {
+      this.updateIdentityFromToken(currentToken);
       return currentToken;
     }
     try {
       const refreshed = await this.refreshAuthToken();
       if (refreshed) {
+        this.updateIdentityFromToken(refreshed);
         return refreshed;
       }
     } catch {
       // Ignore refresh throw; return fallback below
+    }
+    if (!forceRefresh && currentToken) {
+      this.updateIdentityFromToken(currentToken);
     }
     return forceRefresh ? null : currentToken;
   }
@@ -480,6 +574,21 @@ export class LocationWebSocketClient {
             this.client = null;
             client.deactivate({ force: true }).catch(() => undefined);
 
+            if (msg.toLowerCase().includes('session_replaced')) {
+              this.manualDisconnect = true;
+              this.shouldAutoReconnect = false;
+              this.setState('FAILED');
+              const sessionMsg =
+                'Your account was logged in on another device. You have been logged out.';
+              this.emitError({ code: 'SESSION_REPLACED', message: sessionMsg });
+              this.emitSessionReplaced({
+                eventType: 'SESSION_REPLACED',
+                message: sessionMsg,
+              });
+              settleReject(new Error(sessionMsg));
+              return;
+            }
+
             if (isAuthRelatedStompError(msg)) {
               if (!this.refreshedDuringCurrentErrorChain) {
                 this.refreshedDuringCurrentErrorChain = true;
@@ -592,6 +701,8 @@ export class LocationWebSocketClient {
     if (clearSubscriptions) {
       this.roomListeners.clear();
       this.chatListeners.clear();
+      this.currentUserId = null;
+      this.currentSessionId = null;
     }
 
     const activeClient = this.client;
@@ -608,7 +719,12 @@ export class LocationWebSocketClient {
   }
 
   async reconnectKeepingSubscriptions(): Promise<void> {
-    if (this.roomListeners.size === 0 && this.chatListeners.size === 0) {
+    if (
+      this.roomListeners.size === 0 &&
+      this.chatListeners.size === 0 &&
+      !((this.sessionReplacedListeners.size > 0 || this.userNotificationListeners.size > 0) &&
+        this.currentUserId != null)
+    ) {
       return;
     }
     await this.disconnect(false);
@@ -703,6 +819,13 @@ export class LocationWebSocketClient {
     );
   }
 
+  publishChatDelivered(roomId: string, upToSeq?: number): boolean {
+    return this.publishJson(
+      `/app/rooms/${roomId}/chat/delivered`,
+      upToSeq != null ? { upToSeq } : {}
+    );
+  }
+
   publishLocationUpdate(
     roomId: string,
     payload: LocationUpdateRequestDto
@@ -755,6 +878,71 @@ export class LocationWebSocketClient {
         this.emitError({ message: msg.body || 'WebSocket request error.' });
       }
     });
+
+    try {
+      this.userSessionSub?.unsubscribe();
+    } catch {
+      // ignore
+    }
+    this.userSessionSub = null;
+    if (this.currentUserId) {
+      const sessionTopic = `/topic/users/${this.currentUserId}/session`;
+      this.userSessionSub = client.subscribe(sessionTopic, (msg: IMessage) => {
+        try {
+          const parsed = JSON.parse(msg.body) as SessionReplacedEvent;
+          if (parsed?.eventType !== 'SESSION_REPLACED') {
+            return;
+          }
+          if (
+            parsed.activeSessionId &&
+            this.currentSessionId &&
+            parsed.activeSessionId === this.currentSessionId
+          ) {
+            return;
+          }
+          this.manualDisconnect = true;
+          this.shouldAutoReconnect = false;
+          this.clearReconnectTimer();
+          this.clearActiveSubscriptions();
+          this.ignoringCloseClients.add(client);
+          this.client = null;
+          client.deactivate({ force: true }).catch(() => undefined);
+          this.setState('DISCONNECTED');
+          this.emitSessionReplaced({
+            ...parsed,
+            message:
+              parsed.message ||
+              'Your account was logged in on another device. You have been logged out.',
+          });
+        } catch {
+          // Ignore malformed session frames
+        }
+      });
+
+      try {
+        this.userNotificationSub?.unsubscribe();
+      } catch {
+        // ignore
+      }
+      const notifTopic = `/topic/users/${this.currentUserId}/notifications`;
+      this.userNotificationSub = client.subscribe(notifTopic, (msg: IMessage) => {
+        try {
+          const parsed = JSON.parse(msg.body) as NotificationItem;
+          if (parsed && parsed.id) {
+            this.emitUserNotification(parsed);
+          }
+        } catch {
+          // Ignore malformed notification frames
+        }
+      });
+    } else {
+      try {
+        this.userNotificationSub?.unsubscribe();
+      } catch {
+        // ignore
+      }
+      this.userNotificationSub = null;
+    }
 
     this.activeStompSubs.clear();
     Array.from(this.roomListeners.keys()).forEach((roomId) => {

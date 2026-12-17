@@ -50,4 +50,71 @@ class SyncConfigPreferencesTest {
         assertTrue(SyncConfigPreferences.canStartForegroundTracking(true, true, false))
         assertTrue(SyncConfigPreferences.canStartForegroundTracking(true, false, true))
     }
+
+    @Test
+    fun batteryClassificationTreatsAllowBackgroundOptimizedAsPermittedNotRestricted() {
+        // Android Settings -> Allow background usage = ON ("Optimized") has
+        // isIgnoringBatteryOptimizations=false and isBackgroundRestricted=false
+        assertEquals(
+            BackgroundBatteryMode.OPTIMIZED_ALLOWED,
+            BatteryOptimizationInspector.classifyBackgroundBatteryMode(
+                batteryOptimizationIgnored = false,
+                backgroundRestricted = false,
+                powerSaveMode = false,
+                appStandbyBucket = 20, // STANDBY_BUCKET_WORKING_SET
+            )
+        )
+
+        // Unrestricted battery exemption
+        assertEquals(
+            BackgroundBatteryMode.UNRESTRICTED,
+            BatteryOptimizationInspector.classifyBackgroundBatteryMode(
+                batteryOptimizationIgnored = true,
+                backgroundRestricted = false,
+                powerSaveMode = false,
+                appStandbyBucket = 10,
+            )
+        )
+
+        // Battery saver ON in Optimized mode -> non-blocking advisory mode
+        assertEquals(
+            BackgroundBatteryMode.POWER_SAVE,
+            BatteryOptimizationInspector.classifyBackgroundBatteryMode(
+                batteryOptimizationIgnored = false,
+                backgroundRestricted = false,
+                powerSaveMode = true,
+                appStandbyBucket = 20,
+            )
+        )
+
+        // Allow background usage = OFF -> hard RESTRICTED mode
+        assertEquals(
+            BackgroundBatteryMode.RESTRICTED,
+            BatteryOptimizationInspector.classifyBackgroundBatteryMode(
+                batteryOptimizationIgnored = false,
+                backgroundRestricted = true,
+                powerSaveMode = false,
+                appStandbyBucket = 20,
+            )
+        )
+
+        // OS Restricted standby bucket (>= 45) -> hard RESTRICTED mode
+        assertEquals(
+            BackgroundBatteryMode.RESTRICTED,
+            BatteryOptimizationInspector.classifyBackgroundBatteryMode(
+                batteryOptimizationIgnored = false,
+                backgroundRestricted = false,
+                powerSaveMode = false,
+                appStandbyBucket = BatteryOptimizationInspector.STANDBY_BUCKET_RESTRICTED,
+            )
+        )
+    }
+
+    @Test
+    fun detectsKnownOemBatteryManagementManufacturers() {
+        assertTrue(BatteryOptimizationInspector.isKnownAggressiveOem("OnePlus", "OnePlus"))
+        assertTrue(BatteryOptimizationInspector.isKnownAggressiveOem("OPPO", "realme"))
+        assertTrue(BatteryOptimizationInspector.isKnownAggressiveOem("Xiaomi", "Redmi"))
+        assertFalse(BatteryOptimizationInspector.isKnownAggressiveOem("Google", "google"))
+    }
 }

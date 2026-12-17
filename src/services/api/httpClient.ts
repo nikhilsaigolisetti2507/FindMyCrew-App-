@@ -19,9 +19,22 @@ export type ApiErrorType =
   | 'INVITATION_REVOKED'
   | 'INVITATION_FULL'
   | 'ADMIN_TRANSFER_REQUIRED'
+  | 'EMAIL_DELIVERY_FAILED'
+  | 'RESET_TOKEN_EXPIRED'
+  | 'RESET_TOKEN_INVALID'
+  | 'RESET_TOKEN_USED'
+  | 'PASSWORD_REUSED'
+  | 'INVALID_CURRENT_PASSWORD'
+  | 'EMAIL_IN_USE'
+  | 'SAME_EMAIL'
+  | 'EMAIL_CHANGE_CODE_INVALID'
+  | 'EMAIL_CHANGE_CODE_EXPIRED'
+  | 'EMAIL_CHANGE_CODE_USED'
+  | 'ROUTE_UNAVAILABLE'
   | 'INVALID_TOKEN'
   | 'TOKEN_EXPIRED'
   | 'TOKEN_REVOKED'
+  | 'SESSION_REPLACED'
   | 'RATE_LIMIT_EXCEEDED'
   | 'UNAUTHORIZED'
   | 'INTERNAL_ERROR'
@@ -326,6 +339,38 @@ function classifyHttpError(
         'Unable to reach the FindMyCrew backend server on port 8080.',
     };
   }
+  if (code === 'EMAIL_DELIVERY_FAILED') {
+    return {
+      errorType: 'EMAIL_DELIVERY_FAILED',
+      message:
+        fallbackMessage ??
+        "We couldn't send the reset email. Please try again later.",
+    };
+  }
+  if (code === 'RESET_TOKEN_EXPIRED') {
+    return {
+      errorType: 'RESET_TOKEN_EXPIRED',
+      message:
+        fallbackMessage ??
+        'This reset code has expired. Request a new code.',
+    };
+  }
+  if (code === 'RESET_TOKEN_INVALID' || code === 'RESET_TOKEN_USED') {
+    return {
+      errorType: code,
+      message:
+        fallbackMessage ??
+        'This reset code is invalid or has already been used.',
+    };
+  }
+  if (code === 'PASSWORD_REUSED') {
+    return {
+      errorType: 'PASSWORD_REUSED',
+      message:
+        fallbackMessage ??
+        'You have already used this password. Choose a different password.',
+    };
+  }
   if (code === 'DATABASE_UNAVAILABLE' || status === 503) {
     return {
       errorType: 'DATABASE_UNAVAILABLE',
@@ -346,6 +391,14 @@ function classifyHttpError(
       message:
         fallbackMessage ??
         'Your session was signed out or revoked. Please sign in again.',
+    };
+  }
+  if (code === 'SESSION_REPLACED') {
+    return {
+      errorType: 'SESSION_REPLACED',
+      message:
+        fallbackMessage ??
+        'Your account was logged in on another device. You have been logged out.',
     };
   }
   if (code === 'INVALID_TOKEN') {
@@ -410,6 +463,58 @@ function classifyHttpError(
       errorType: 'NOT_FOUND',
       message:
         fallbackMessage ?? 'The requested resource could not be found.',
+    };
+  }
+  if (code === 'INVALID_CURRENT_PASSWORD') {
+    return {
+      errorType: 'INVALID_CURRENT_PASSWORD',
+      message: fallbackMessage ?? 'Current password is incorrect.',
+    };
+  }
+  if (code === 'EMAIL_IN_USE') {
+    return {
+      errorType: 'EMAIL_IN_USE',
+      message: fallbackMessage ?? 'An account with this email already exists.',
+    };
+  }
+  if (code === 'SAME_EMAIL') {
+    return {
+      errorType: 'SAME_EMAIL',
+      message:
+        fallbackMessage ??
+        'New email address must be different from your current email.',
+    };
+  }
+  if (code === 'EMAIL_CHANGE_CODE_INVALID') {
+    return {
+      errorType: 'EMAIL_CHANGE_CODE_INVALID',
+      message:
+        fallbackMessage ??
+        'This verification code is invalid or has already been used.',
+    };
+  }
+  if (code === 'EMAIL_CHANGE_CODE_EXPIRED') {
+    return {
+      errorType: 'EMAIL_CHANGE_CODE_EXPIRED',
+      message:
+        fallbackMessage ??
+        'This verification code has expired. Request a new code.',
+    };
+  }
+  if (code === 'EMAIL_CHANGE_CODE_USED') {
+    return {
+      errorType: 'EMAIL_CHANGE_CODE_USED',
+      message:
+        fallbackMessage ??
+        'This verification code is invalid or has already been used.',
+    };
+  }
+  if (code === 'ROUTE_UNAVAILABLE' || code === 'ROUTING_UNAVAILABLE') {
+    return {
+      errorType: 'ROUTE_UNAVAILABLE',
+      message:
+        fallbackMessage ??
+        'Destination is unreachable by road for the selected travel mode.',
     };
   }
   if (status === 409 || code === 'CONFLICT' || code === 'ALREADY_MEMBER') {
@@ -573,9 +678,12 @@ export async function refreshAccessTokenSingleFlight(): Promise<string | null> {
       if (!response.ok || !parsed || typeof parsed.accessToken !== 'string') {
         if (response.status === 401 || response.status === 403) {
           await tokenStorage.clearToken();
+          const errCode = parsed && typeof parsed.code === 'string' ? parsed.code : null;
           const msg =
             (parsed && typeof parsed.message === 'string' && parsed.message) ||
-            'Your session expired or was signed out. Please sign in again.';
+            (errCode === 'SESSION_REPLACED'
+              ? 'Your account was logged in on another device. You have been logged out.'
+              : 'Your session expired or was signed out. Please sign in again.');
           notifySessionInvalidated(msg);
         }
         return null;
@@ -637,13 +745,37 @@ export async function apiRequest<T>(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
+  const performFetchWithTransientGetRetry = async (): Promise<Response> => {
+    try {
+      return await fetch(url, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+    } catch (firstErr) {
+      const isTimeoutAbort =
+        firstErr instanceof Error && firstErr.name === 'AbortError';
+      if (
+        Platform.OS !== 'web' &&
+        method === 'GET' &&
+        !normalizedPath.startsWith('/health') &&
+        !isTimeoutAbort
+      ) {
+        await new Promise((r) => setTimeout(r, 350));
+        return fetch(url, {
+          method,
+          headers,
+          body: undefined,
+          signal: controller.signal,
+        });
+      }
+      throw firstErr;
+    }
+  };
+
   try {
-    const response = await fetch(url, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
-    });
+    const response = await performFetchWithTransientGetRetry();
 
     const text = await response.text();
     let parsedJson: unknown = null;
@@ -656,6 +788,41 @@ export async function apiRequest<T>(
     }
 
     if (!response.ok) {
+      const errorBody = parsedJson as {
+        code?: string;
+        message?: string;
+        validationErrors?: Record<string, string>;
+      } | null;
+
+      if (
+        response.status === 401 &&
+        authenticated &&
+        (errorBody?.code === 'SESSION_REPLACED' || errorBody?.code === 'TOKEN_REVOKED') &&
+        !path.startsWith('/auth/login') &&
+        !path.startsWith('/auth/register') &&
+        !path.startsWith('/auth/demo')
+      ) {
+        const classifiedImmediate = classifyHttpError(
+          response.status,
+          errorBody?.code,
+          errorBody?.validationErrors,
+          errorBody?.message,
+          text,
+          isTunnelRequest
+        );
+        await tokenStorage.clearToken();
+        notifySessionInvalidated(classifiedImmediate.message);
+        throw new ApiRequestError(
+          classifiedImmediate.message,
+          response.status,
+          false,
+          errorBody?.validationErrors,
+          classifiedImmediate.errorType,
+          errorBody?.code,
+          url
+        );
+      }
+
       if (
         response.status === 401 &&
         authenticated &&
@@ -675,12 +842,6 @@ export async function apiRequest<T>(
           } as RequestOptions);
         }
       }
-
-      const errorBody = parsedJson as {
-        code?: string;
-        message?: string;
-        validationErrors?: Record<string, string>;
-      } | null;
 
       const classified = classifyHttpError(
         response.status,
@@ -802,7 +963,7 @@ export async function apiRequest<T>(
     }
 
     throw new ApiRequestError(
-      `Unable to reach the FindMyCrew backend at ${baseUrl}. Ensure the Spring Boot API is running on port 8080 and reachable from this device.`,
+      `Unable to reach the FindMyCrew backend at ${baseUrl}. Ensure your laptop & Spring Boot API are running on port 8080, Windows Firewall allows TCP 8080, and this phone is on the same Wi-Fi.`,
       0,
       true,
       undefined,
@@ -892,6 +1053,8 @@ export function getApiErrorBannerTitle(
       return 'Session Expired';
     case 'TOKEN_REVOKED':
       return 'Session Signed Out';
+    case 'SESSION_REPLACED':
+      return 'Signed Out';
     case 'RATE_LIMIT_EXCEEDED':
       return 'Too Many Requests';
     case 'INVALID_TOKEN':
@@ -915,6 +1078,15 @@ export function getApiErrorBannerTitle(
       return 'Usage Limit Reached';
     case 'ADMIN_TRANSFER_REQUIRED':
       return 'Admin Transfer Required';
+    case 'EMAIL_DELIVERY_FAILED':
+      return 'Email Delivery Failed';
+    case 'RESET_TOKEN_EXPIRED':
+      return 'Reset Code Expired';
+    case 'RESET_TOKEN_INVALID':
+    case 'RESET_TOKEN_USED':
+      return 'Invalid Reset Code';
+    case 'PASSWORD_REUSED':
+      return 'Password Already Used';
     case 'VALIDATION_ERROR':
     case 'INVALID_REQUEST':
     case 'CONFLICT':
@@ -924,6 +1096,33 @@ export function getApiErrorBannerTitle(
     default:
       return defaultTitle;
   }
+}
+
+export function resolveMediaUrl(rawUrl?: string | null): string | null {
+  if (!rawUrl) {
+    return null;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith('http://') ||
+    lower.startsWith('https://') ||
+    lower.startsWith('file://') ||
+    lower.startsWith('content://') ||
+    lower.startsWith('blob:') ||
+    lower.startsWith('data:')
+  ) {
+    return trimmed;
+  }
+  const apiBase = resolveApiBaseUrl().replace(/\/+$/, '');
+  const origin = apiBase.endsWith('/api') ? apiBase.slice(0, -4) : apiBase;
+  if (trimmed.startsWith('/')) {
+    return `${origin}${trimmed}`;
+  }
+  return `${origin}/${trimmed}`;
 }
 
 export function resolveWsBaseUrl(): string {
