@@ -35,6 +35,12 @@ yarn-error.*
 # local env files
 .env
 .env*.local
+google-services.json
+android/app/google-services.json
+GoogleService-Info.plist
+ios/**/GoogleService-Info.plist
+*firebase-adminsdk*.json
+firebase-service-account*.json
 
 # backend build & local H2 data
 backend/target/

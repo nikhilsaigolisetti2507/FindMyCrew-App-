@@ -60,8 +60,17 @@
               "pathPrefix": "/reset-password"
             },
             {
+              "scheme": "https",
+              "host": "findmycrew.app",
+              "pathPrefix": "/join"
+            },
+            {
               "scheme": "findmycrew",
               "host": "reset-password"
+            },
+            {
+              "scheme": "findmycrew",
+              "host": "join"
             }
           ],
           "category": [

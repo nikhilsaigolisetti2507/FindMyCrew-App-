@@ -378,6 +378,29 @@ describe('Physical Device Release Verification: 6 Production Bug Fixes', () => {
       expect(checkHealthSpy).toHaveBeenCalledTimes(2);
       expect(loginScreen.queryByTestId('login-retry-health-btn')).toBeNull();
     });
+
+    // HTTP 401 from non-health endpoints must never trigger a false "Backend Server Unreachable" banner
+    checkHealthSpy.mockResolvedValueOnce({
+      reachable: false,
+      baseUrl: 'https://findmycrew-app-production.up.railway.app/api',
+      message: 'Authentication is required to access this resource.',
+      errorType: 'UNAUTHORIZED',
+    });
+
+    const loginScreenOn401 = await render(
+      <Providers>
+        <LoginScreen
+          navigation={{ navigate: mockNavigate, replace: jest.fn(), goBack: jest.fn(), canGoBack: () => true } as never}
+          route={{ key: 'Login', name: 'Login', params: undefined } as never}
+        />
+      </Providers>
+    );
+
+    await waitFor(() => {
+      expect(checkHealthSpy).toHaveBeenCalledTimes(3);
+    });
+    expect(loginScreenOn401.queryByText('Backend Server Unreachable')).toBeNull();
+    expect(loginScreenOn401.queryByTestId('login-retry-health-btn')).toBeNull();
   });
 
   it('Issue 3: Uses BestForNavigation watch accuracy, guards refinement timeout, and warns on weak >65m accuracy', async () => {

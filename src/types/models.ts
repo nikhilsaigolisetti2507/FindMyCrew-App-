@@ -216,6 +216,7 @@ export interface NotificationItem {
   relatedUserId?: string | null;
   actionStatus?: string | null;
   actorName?: string | null;
+  relatedMessageId?: string | null;
 }
 
 export interface NotificationPreference {

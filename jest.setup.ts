@@ -262,6 +262,10 @@ jest.mock('expo-notifications', () => ({
   setNotificationHandler: jest.fn(),
   scheduleNotificationAsync: jest.fn(async () => 'mock-notif-id'),
   setNotificationChannelAsync: jest.fn(async () => null),
+  addNotificationReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
+  addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
+  getLastNotificationResponseAsync: jest.fn(async () => null),
+  addPushTokenListener: jest.fn(() => ({ remove: jest.fn() })),
 }));
 
 jest.mock('expo-sqlite', () => {

@@ -14,6 +14,7 @@ import {
   ForgotPasswordResponseDto,
   locationApiService,
   locationWebSocketClient,
+  peekPendingInviteCode,
   resolveApiBaseUrl,
   restAuthApiService,
   smartNotificationService,
@@ -122,6 +123,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     let active = true;
     const restoreSession = async () => {
       try {
+        void peekPendingInviteCode();
         void syncNativeAuthState();
         const existingToken = await tokenStorage.getToken();
         if (!existingToken) return;
@@ -204,11 +206,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     }
     forceInvalidatingRef.current = false;
     locationWebSocketClient.connect?.().catch(() => undefined);
+    let unsubTokenRefresh: (() => void) | undefined;
     if (Platform.OS !== 'web') {
       smartNotificationService
         ?.registerDevicePushTokenIfPermitted?.({ promptIfNeeded: true })
         .catch(() => undefined);
+      unsubTokenRefresh = smartNotificationService?.subscribePushTokenRefresh?.();
     }
+    return () => {
+      unsubTokenRefresh?.();
+    };
   }, [isRestoringSession, user]);
 
   const clearSessionNotice = useCallback(() => {

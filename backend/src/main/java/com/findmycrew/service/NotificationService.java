@@ -167,17 +167,36 @@ public class NotificationService {
         String cleanProvider = request.provider() != null && !request.provider().isBlank()
             ? request.provider().trim().toUpperCase()
             : "EXPO_PUSH";
+        String cleanDeviceId = request.deviceId() != null && !request.deviceId().isBlank()
+            ? request.deviceId().trim()
+            : null;
+        String cleanDeviceName = request.deviceName() != null && !request.deviceName().isBlank()
+            ? request.deviceName().trim()
+            : null;
 
-        PushDeviceToken entity = pushTokenRepository
-            .findByUserIdAndPushToken(userId, cleanToken)
-            .orElseGet(() -> {
-                PushDeviceToken created = new PushDeviceToken();
-                created.setUser(user);
-                created.setPushToken(cleanToken);
-                return created;
-            });
+        // Reclaim the device token if a different account previously logged in on this physical phone
+        pushTokenRepository.deleteByPushTokenForOtherUsers(cleanToken, userId);
+
+        PushDeviceToken entity = null;
+        if (cleanDeviceId != null) {
+            entity = pushTokenRepository.findFirstByUserIdAndDeviceId(userId, cleanDeviceId).orElse(null);
+        }
+        if (entity == null) {
+            entity = pushTokenRepository.findByUserIdAndPushToken(userId, cleanToken).orElse(null);
+        }
+        if (entity == null) {
+            entity = new PushDeviceToken();
+            entity.setUser(user);
+        }
+        entity.setPushToken(cleanToken);
         entity.setPlatform(cleanPlatform);
         entity.setProvider(cleanProvider);
+        if (cleanDeviceId != null) {
+            entity.setDeviceId(cleanDeviceId);
+        }
+        if (cleanDeviceName != null) {
+            entity.setDeviceName(cleanDeviceName);
+        }
         pushTokenRepository.save(entity);
     }
 
@@ -201,12 +220,14 @@ public class NotificationService {
             return;
         }
         List<User> recipients = activeMembers.stream()
+            .filter(rm -> !rm.isChatMuted())
             .map(RoomMember::getUser)
             .filter(u -> u != null && !u.getId().equals(sender.getId()))
             .toList();
         if (recipients.isEmpty()) {
             return;
         }
+        String conversationType = activeMembers.size() <= 2 ? "DIRECT" : "GROUP";
 
         NotificationEventType eventType;
         String title;
@@ -250,7 +271,9 @@ public class NotificationService {
             0L,
             null,
             sender.getId(),
-            null
+            null,
+            message.getId(),
+            conversationType
         );
     }
 
@@ -561,6 +584,38 @@ public class NotificationService {
         UUID relatedUserId,
         String actionStatus
     ) {
+        createNotificationForUsers(
+            recipients,
+            actor,
+            room,
+            eventType,
+            title,
+            body,
+            dedupKey,
+            cooldownMinutes,
+            relatedInvitationId,
+            relatedUserId,
+            actionStatus,
+            null,
+            null
+        );
+    }
+
+    private void createNotificationForUsers(
+        Collection<User> recipients,
+        User actor,
+        Room room,
+        NotificationEventType eventType,
+        String title,
+        String body,
+        String dedupKey,
+        long cooldownMinutes,
+        UUID relatedInvitationId,
+        UUID relatedUserId,
+        String actionStatus,
+        UUID relatedMessageId,
+        String conversationType
+    ) {
         if (recipients == null || recipients.isEmpty()) {
             return;
         }
@@ -572,6 +627,11 @@ public class NotificationService {
 
         Instant now = Instant.now();
         Instant dedupCutoff = cooldownMinutes > 0L ? now.minus(cooldownMinutes, ChronoUnit.MINUTES) : null;
+        String roomIdStr = room != null ? room.getId().toString() : "";
+        String roomName = room != null ? room.getRoomName() : "";
+        String actorIdStr = actor != null ? actor.getId().toString() : "";
+        String actorName = actor != null ? actor.getFullName() : "";
+        String msgIdStr = relatedMessageId != null ? relatedMessageId.toString() : "";
 
         for (User recipient : recipients) {
             NotificationPreference pref = prefsByUserId.get(recipient.getId());
@@ -599,16 +659,28 @@ public class NotificationService {
             UserNotification saved = notificationRepository.save(notification);
             NotificationItemDto dto = NotificationItemDto.from(saved);
             UUID recipientId = recipient.getId();
+            PushNotificationPayload pushPayload = new PushNotificationPayload(
+                saved.getId().toString(),
+                eventType.name(),
+                roomIdStr,
+                roomName,
+                actorIdStr,
+                actorName,
+                msgIdStr,
+                conversationType,
+                saved.getTitle(),
+                saved.getBody()
+            );
+
             publishAfterCommit(() -> {
                 if (userEventPublisher != null) {
                     userEventPublisher.publishUserNotification(recipientId, dto);
                 }
+                if (pushDispatcher.isPushEnabled()) {
+                    List<PushDeviceToken> tokens = pushTokenRepository.findAllByUserId(recipientId);
+                    pushDispatcher.dispatch(pushPayload, tokens);
+                }
             });
-
-            if (pushDispatcher.isPushEnabled()) {
-                List<PushDeviceToken> tokens = pushTokenRepository.findAllByUserId(recipient.getId());
-                pushDispatcher.dispatch(saved, tokens);
-            }
         }
         log.debug("Processed smart notification event={} roomId={} recipients={}",
             eventType, room != null ? room.getId() : null, recipientIds.size());

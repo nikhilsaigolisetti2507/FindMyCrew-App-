@@ -50,6 +50,19 @@ interface BackendRoomDetailsDto {
   membershipOutcome?: 'JOINED' | 'PENDING_APPROVAL';
 }
 
+export interface InvitationPreview {
+  valid: boolean;
+  status: 'ACTIVE' | 'EXPIRED' | 'REVOKED' | 'FULL' | 'ROOM_INACTIVE' | 'INVALID';
+  invitationCode: string;
+  roomName: string | null;
+  roomIconName: RoomIconName | null;
+  roomAccentColor: string | null;
+  requireApproval: boolean;
+  memberCount: number;
+  expiresAt: string | null;
+  message: string;
+}
+
 export function mapRoomMemberDto(dto: BackendRoomMemberDto): RoomMember {
   const fallbackOnline = typeof dto.online === 'boolean' ? dto.online : false;
   return {
@@ -177,5 +190,15 @@ export const roomApiService = {
       }
     );
     return mapRoomMemberDto(raw);
+  },
+
+  async getInvitationPreview(code: string): Promise<InvitationPreview> {
+    return apiRequest<InvitationPreview>(
+      `/invitations/preview/${encodeURIComponent(code.trim())}`,
+      {
+        method: 'GET',
+        authenticated: false,
+      }
+    );
   },
 };

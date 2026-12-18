@@ -3,6 +3,7 @@ package com.findmycrew.controller;
 import com.findmycrew.dto.CreateRoomRequest;
 import com.findmycrew.dto.MessageResponseDto;
 import com.findmycrew.dto.RoomActivityEventDto;
+import com.findmycrew.dto.RoomChatMuteDto;
 import com.findmycrew.dto.RoomDetailsDto;
 import com.findmycrew.dto.RoomDto;
 import com.findmycrew.dto.RoomMemberDto;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -123,6 +125,28 @@ public class RoomController {
         RoomMemberDto updated = roomService.updateRoomLocationSharing(roomId, principal.getId(), shared);
         locationService.handleMemberSharingToggledForRoom(roomId, principal.getId(), shared);
         return ResponseEntity.ok(updated);
+    }
+
+    @GetMapping("/{roomId}/notifications/mute")
+    public ResponseEntity<RoomChatMuteDto> getRoomChatMute(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @PathVariable UUID roomId
+    ) {
+        return ResponseEntity.ok(new RoomChatMuteDto(roomService.isRoomChatMuted(roomId, principal.getId())));
+    }
+
+    @PutMapping("/{roomId}/notifications/mute")
+    public ResponseEntity<RoomChatMuteDto> updateRoomChatMute(
+        @AuthenticationPrincipal UserPrincipal principal,
+        @PathVariable UUID roomId,
+        @Valid @RequestBody RoomChatMuteDto request
+    ) {
+        boolean muted = roomService.updateRoomChatMute(
+            roomId,
+            principal.getId(),
+            Boolean.TRUE.equals(request.muted())
+        );
+        return ResponseEntity.ok(new RoomChatMuteDto(muted));
     }
 
     @DeleteMapping("/{roomId}/leave")

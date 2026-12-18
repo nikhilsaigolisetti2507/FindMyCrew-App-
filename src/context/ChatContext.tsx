@@ -882,6 +882,10 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({
         const isViewingRoom = activeChatRoomIdRef.current === roomId;
         const isOwnMessage = incoming.senderId === currentUserId;
 
+        if (isViewingRoom || isOwnMessage) {
+          smartNotificationService?.markMessageNotified?.(incoming.id);
+        }
+
         if (!isOwnMessage && incoming.messageSeq > 0) {
           if (isViewingRoom) {
             markRoomRead(roomId, incoming.messageSeq).catch(() => undefined);

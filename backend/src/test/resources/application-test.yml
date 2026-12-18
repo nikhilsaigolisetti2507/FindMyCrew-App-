@@ -1,4 +1,7 @@
 spring:
+  http:
+    client:
+      factory: jdk
   datasource:
     url: jdbc:h2:mem:findmycrew_test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
     driver-class-name: org.h2.Driver

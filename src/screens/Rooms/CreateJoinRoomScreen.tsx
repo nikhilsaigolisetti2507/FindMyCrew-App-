@@ -1,5 +1,13 @@
-import React, { useMemo, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Linking,
+  Platform,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -17,14 +25,41 @@ import { ROOM_ICON_OPTIONS } from '../../constants';
 import { AppTheme, radius, spacing } from '../../theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Room, RoomIconName, RootStackParamList } from '../../types';
-import { useCrew, useInviteActions, useToast } from '../../hooks';
-import { getApiErrorBannerTitle } from '../../services';
+import { useAuth, useCrew, useInviteActions, useToast } from '../../hooks';
+import {
+  getApiErrorBannerTitle,
+  InvitationPreview,
+  roomApiService,
+  setPendingInviteCode,
+  triggerAndroidApkDownload,
+} from '../../services';
 import {
   extractInviteCodeFromQrPayload,
   normalizeInviteCode,
   validateInviteCode,
   validateRoomName,
 } from '../../utils';
+
+function extractInviteCodeFromBrowserLocation(): string {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') {
+    return '';
+  }
+  try {
+    const pathname = window.location?.pathname || '';
+    const match = pathname.match(/\/join\/([^/?#]+)/i);
+    if (match?.[1]) {
+      return extractInviteCodeFromQrPayload(decodeURIComponent(match[1]));
+    }
+    const params = new URLSearchParams(window.location?.search || '');
+    const q = params.get('code');
+    if (q) {
+      return extractInviteCodeFromQrPayload(q);
+    }
+  } catch {
+    // Ignore malformed browser URL
+  }
+  return '';
+}
 
 export interface CreateJoinRoomScreenProps {
   route?: {
@@ -44,12 +79,23 @@ export const CreateJoinRoomScreen: React.FC<CreateJoinRoomScreenProps> = ({
   const styles = useMemo(() => createStyles(theme), [theme]);
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const { user, isAuthenticated, isRestoringSession } = useAuth();
+  const isSignedIn = Boolean(isAuthenticated || user);
   const { createRoom, joinRoomWithOutcome, isBusy } = useCrew();
   const { copyInviteCode, shareRoomInvite } = useInviteActions();
   const { showToast } = useToast();
 
+  const resolvedDeepLinkCode = useMemo(() => {
+    const paramCode = route?.params?.prefilledCode
+      ? extractInviteCodeFromQrPayload(route.params.prefilledCode)
+      : '';
+    return paramCode || extractInviteCodeFromBrowserLocation();
+  }, [route?.params?.prefilledCode]);
+
   const startTab: 'create' | 'join' =
-    initialTabOverride ?? route?.params?.initialTab ?? 'create';
+    initialTabOverride ??
+    route?.params?.initialTab ??
+    (resolvedDeepLinkCode ? 'join' : 'create');
   const [activeTab, setActiveTab] = useState<'create' | 'join'>(startTab);
 
   // Create state
@@ -62,16 +108,102 @@ export const CreateJoinRoomScreen: React.FC<CreateJoinRoomScreenProps> = ({
   const [createdRoom, setCreatedRoom] = useState<Room | null>(null);
 
   // Join state
-  const [code, setCode] = useState(
-    route?.params?.prefilledCode
-      ? normalizeInviteCode(route.params.prefilledCode)
-      : ''
-  );
+  const [code, setCode] = useState(resolvedDeepLinkCode);
   const [joinError, setJoinError] = useState<string | undefined>();
   const [qrScannerVisible, setQrScannerVisible] = useState(false);
   const [pendingApprovalRoom, setPendingApprovalRoom] = useState<Room | null>(
     null
   );
+  const [invitePreview, setInvitePreview] = useState<InvitationPreview | null>(null);
+  const [isLoadingPreview, setIsLoadingPreview] = useState(false);
+  const [isOpeningFallbackDownload, setIsOpeningFallbackDownload] = useState(false);
+
+  useEffect(() => {
+    if (resolvedDeepLinkCode) {
+      setCode(resolvedDeepLinkCode);
+      setActiveTab('join');
+    }
+  }, [resolvedDeepLinkCode]);
+
+  useEffect(() => {
+    const targetCode = normalizeInviteCode(code);
+    const check = validateInviteCode(targetCode);
+    const shouldFetchPreview =
+      Boolean(resolvedDeepLinkCode) || (!isRestoringSession && !isSignedIn);
+    if (
+      !shouldFetchPreview ||
+      !check.isValid ||
+      typeof roomApiService?.getInvitationPreview !== 'function'
+    ) {
+      setInvitePreview(null);
+      return;
+    }
+
+    let active = true;
+    setIsLoadingPreview(true);
+    roomApiService
+      .getInvitationPreview(targetCode)
+      .then((preview) => {
+        if (active) {
+          setInvitePreview(preview);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setInvitePreview(null);
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setIsLoadingPreview(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [code, isRestoringSession, isSignedIn, resolvedDeepLinkCode]);
+
+  const handleOpenSignInFromInvite = async (targetScreen: 'Login' | 'Register') => {
+    const normalized = normalizeInviteCode(code);
+    if (normalized) {
+      await setPendingInviteCode(normalized);
+    }
+    navigation.navigate(targetScreen);
+  };
+
+  const handleOpenNativeAppFromWeb = async () => {
+    const normalized = normalizeInviteCode(code);
+    const appUrl = normalized
+      ? `findmycrew://join/${normalized}`
+      : 'findmycrew://join';
+    try {
+      await Linking.openURL(appUrl);
+    } catch {
+      showToast(
+        'Open FindMyCrew App',
+        'If FindMyCrew is not installed yet, download the Android APK below.',
+        'info'
+      );
+    }
+  };
+
+  const handleDownloadAndroidFromInvite = async () => {
+    if (isOpeningFallbackDownload) return;
+    setIsOpeningFallbackDownload(true);
+    try {
+      const result = await triggerAndroidApkDownload();
+      if (!result.started) {
+        showToast(
+          'Android Download Unavailable',
+          result.reason || 'Verified Android APK is not hosted yet.',
+          'info'
+        );
+      }
+    } finally {
+      setIsOpeningFallbackDownload(false);
+    }
+  };
 
   const handleCreate = async () => {
     const res = validateRoomName(roomName);
@@ -456,6 +588,47 @@ export const CreateJoinRoomScreen: React.FC<CreateJoinRoomScreenProps> = ({
           )
         ) : (
           <View style={styles.panelBody}>
+            {isLoadingPreview ? (
+              <View style={styles.pendingCard} testID="invite-preview-loading">
+                <ActivityIndicator size="small" color={theme.colors.accentPrimary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.pendingTitle}>Checking invitation...</Text>
+                  <Text style={styles.pendingBody}>
+                    Verifying invitation code details with FindMyCrew.
+                  </Text>
+                </View>
+              </View>
+            ) : invitePreview ? (
+              invitePreview.valid ? (
+                <View style={styles.createdBanner} testID="invite-preview-card">
+                  <Ionicons
+                    name={invitePreview.roomIconName || 'compass'}
+                    size={22}
+                    color={theme.colors.accentPrimary}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.createdTitle}>
+                      {invitePreview.roomName || 'Private Crew Room'}
+                    </Text>
+                    <Text style={styles.createdSub}>
+                      {`${invitePreview.memberCount} member${invitePreview.memberCount === 1 ? '' : 's'} · ${
+                        invitePreview.requireApproval
+                          ? 'Host approval required'
+                          : 'Instant join'
+                      }`}
+                    </Text>
+                  </View>
+                </View>
+              ) : (
+                <MockBanner
+                  title={`Invitation ${invitePreview.status}`}
+                  tone="warning"
+                  message={invitePreview.message}
+                  style={styles.banner}
+                />
+              )
+            ) : null}
+
             {pendingApprovalRoom ? (
               <View style={styles.pendingCard} testID="join-pending-banner">
                 <Ionicons
@@ -491,24 +664,70 @@ export const CreateJoinRoomScreen: React.FC<CreateJoinRoomScreenProps> = ({
               style={styles.codeInputText}
             />
 
-            <PrimaryButton
-              title="Join crew room"
-              loading={isBusy}
-              onPress={handleJoin}
-              testID="join-room-submit-btn"
-            />
+            {!isRestoringSession && !isSignedIn && Boolean(resolvedDeepLinkCode) ? (
+              <>
+                <PrimaryButton
+                  title="Sign in to join room"
+                  loading={isBusy}
+                  onPress={() => {
+                    void handleOpenSignInFromInvite('Login');
+                  }}
+                  testID="invite-signin-to-join-btn"
+                />
+                <SecondaryButton
+                  title="Create account & join"
+                  variant="outline"
+                  onPress={() => {
+                    void handleOpenSignInFromInvite('Register');
+                  }}
+                  testID="invite-register-to-join-btn"
+                />
+                {Platform.OS === 'web' ? (
+                  <>
+                    <SecondaryButton
+                      title="Open in FindMyCrew App"
+                      icon="open-outline"
+                      variant="outline"
+                      onPress={() => {
+                        void handleOpenNativeAppFromWeb();
+                      }}
+                      testID="invite-open-app-btn"
+                    />
+                    <SecondaryButton
+                      title="Download Android App"
+                      icon="logo-android"
+                      variant="outline"
+                      loading={isOpeningFallbackDownload}
+                      onPress={() => {
+                        void handleDownloadAndroidFromInvite();
+                      }}
+                      testID="invite-download-apk-btn"
+                    />
+                  </>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <PrimaryButton
+                  title="Join crew room"
+                  loading={isBusy}
+                  onPress={handleJoin}
+                  testID="join-room-submit-btn"
+                />
 
-            <SecondaryButton
-              title="Join Using QR Code"
-              icon="qr-code-outline"
-              variant="outline"
-              disabled={isBusy}
-              onPress={() => {
-                setJoinError(undefined);
-                setQrScannerVisible(true);
-              }}
-              testID="join-room-scan-qr-btn"
-            />
+                <SecondaryButton
+                  title="Join Using QR Code"
+                  icon="qr-code-outline"
+                  variant="outline"
+                  disabled={isBusy}
+                  onPress={() => {
+                    setJoinError(undefined);
+                    setQrScannerVisible(true);
+                  }}
+                  testID="join-room-scan-qr-btn"
+                />
+              </>
+            )}
           </View>
         )}
       </View>

@@ -613,13 +613,116 @@ describe('restAuthApiService & JWT tokenStorage', () => {
       // Public production failures report internet diagnostics instead of local port 8080/Wi-Fi guidance
       globalThis.fetch = jest
         .fn()
-        .mockRejectedValueOnce(new TypeError('Network request failed')) as unknown as typeof fetch;
+        .mockRejectedValue(new TypeError('Network request failed')) as unknown as typeof fetch;
 
       await expect(checkBackendHealth()).resolves.toMatchObject({
         reachable: false,
         baseUrl: PRODUCTION_API_BASE_URL,
         errorType: 'BACKEND_UNAVAILABLE',
         message: expect.not.stringMatching(/Windows Firewall allows TCP 8080|port 8080/i),
+      });
+    } finally {
+      NativeModules.SourceCode = prevSourceCode;
+      (globalThis as { __DEV__?: boolean }).__DEV__ = prevDev;
+    }
+  });
+
+  it('verifies Railway /api/health HTTP 200 UP parsing, transient Android retry, timeout, and no auth header leakage', async () => {
+    const prevSourceCode = NativeModules.SourceCode;
+    const prevDev = (globalThis as { __DEV__?: boolean }).__DEV__;
+    try {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+      NativeModules.SourceCode = undefined;
+      (globalThis as { __DEV__?: boolean }).__DEV__ = false;
+      process.env.EXPO_PUBLIC_API_BASE_URL =
+        'http://findmycrew-app-production.up.railway.app/api/';
+
+      // Public non-private Railway HTTP URL upgrades automatically to HTTPS on Android
+      expect(resolveApiBaseUrl()).toBe('https://findmycrew-app-production.up.railway.app/api');
+
+      // Store a stale JWT token and confirm /api/health still sends no Authorization header
+      await tokenStorage.saveToken('stale-jwt-should-not-be-sent', true);
+
+      // 1. HTTP 200 JSON with status: "UP"
+      const okFetchMock = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            status: 'UP',
+            application: 'FindMyCrew',
+            message: 'FindMyCrew Backend is Running!',
+            database: { connected: true, product: 'PostgreSQL' },
+          }),
+      });
+      globalThis.fetch = okFetchMock as unknown as typeof fetch;
+
+      await expect(checkBackendHealth()).resolves.toMatchObject({
+        reachable: true,
+        baseUrl: 'https://findmycrew-app-production.up.railway.app/api',
+        databaseConnected: true,
+        message: 'FindMyCrew Backend is Running!',
+      });
+      expect(okFetchMock).toHaveBeenCalledTimes(1);
+      expect(okFetchMock.mock.calls[0][0]).toBe(
+        'https://findmycrew-app-production.up.railway.app/api/health'
+      );
+      const reqInit = okFetchMock.mock.calls[0][1] as RequestInit;
+      expect(reqInit.method).toBe('GET');
+      expect((reqInit.headers as Record<string, string>).Authorization).toBeUndefined();
+
+      // 2. Transient Android network error recovers cleanly on /api/health retry
+      const retryFetchMock = jest
+        .fn()
+        .mockRejectedValueOnce(new TypeError('Network request failed'))
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ status: 'UP', application: 'FindMyCrew' }),
+        });
+      globalThis.fetch = retryFetchMock as unknown as typeof fetch;
+
+      await expect(checkBackendHealth()).resolves.toMatchObject({
+        reachable: true,
+        baseUrl: 'https://findmycrew-app-production.up.railway.app/api',
+        databaseConnected: true,
+      });
+      expect(retryFetchMock).toHaveBeenCalledTimes(2);
+
+      // 3. Request timeout maps cleanly to TIMEOUT
+      globalThis.fetch = jest
+        .fn()
+        .mockRejectedValue(
+          Object.assign(new Error('Aborted'), { name: 'AbortError' })
+        ) as unknown as typeof fetch;
+
+      await expect(checkBackendHealth(1200)).resolves.toMatchObject({
+        reachable: false,
+        baseUrl: 'https://findmycrew-app-production.up.railway.app/api',
+        errorType: 'TIMEOUT',
+      });
+
+      // 4. Genuine persistent network failure maps to BACKEND_UNAVAILABLE
+      globalThis.fetch = jest
+        .fn()
+        .mockRejectedValue(new TypeError('Network request failed')) as unknown as typeof fetch;
+
+      await expect(checkBackendHealth()).resolves.toMatchObject({
+        reachable: false,
+        baseUrl: 'https://findmycrew-app-production.up.railway.app/api',
+        errorType: 'BACKEND_UNAVAILABLE',
+      });
+
+      // 5. Captive portal / HTML returned with HTTP 200 is rejected cleanly
+      globalThis.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => '<!doctype html><html><body>Sign in to Wi-Fi</body></html>',
+      }) as unknown as typeof fetch;
+
+      await expect(checkBackendHealth()).resolves.toMatchObject({
+        reachable: false,
+        errorType: 'BACKEND_UNAVAILABLE',
       });
     } finally {
       NativeModules.SourceCode = prevSourceCode;

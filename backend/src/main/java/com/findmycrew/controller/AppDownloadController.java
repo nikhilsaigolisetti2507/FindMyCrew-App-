@@ -28,7 +28,6 @@ import org.springframework.web.bind.annotation.RestController;
  * production/release FindMyCrew Android APK. Never exposes debug APKs or internal build paths.
  */
 @RestController
-@RequestMapping("/api/app/download")
 public class AppDownloadController {
 
     private static final MediaType APK_MEDIA_TYPE =
@@ -50,7 +49,7 @@ public class AppDownloadController {
         this.appVersion = (appVersion == null || appVersion.isBlank()) ? "2.4.0" : appVersion.trim();
     }
 
-    @GetMapping("/android/info")
+    @GetMapping("/api/app/download/android/info")
     public ResponseEntity<AndroidDownloadInfoDto> getAndroidDownloadInfo() {
         Optional<Path> apkOpt = resolveVerifiedReleaseApk();
         if (apkOpt.isEmpty()) {
@@ -100,7 +99,10 @@ public class AppDownloadController {
         }
     }
 
-    @RequestMapping(path = "/android", method = {RequestMethod.GET, RequestMethod.HEAD})
+    @RequestMapping(
+        path = {"/api/app/download/android", "/downloads/FindMyCrew.apk"},
+        method = {RequestMethod.GET, RequestMethod.HEAD}
+    )
     public ResponseEntity<?> downloadAndroidApk() {
         Optional<Path> apkOpt = resolveVerifiedReleaseApk();
         if (apkOpt.isEmpty()) {

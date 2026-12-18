@@ -59,6 +59,9 @@ public class RoomMember {
     @Column(name = "is_location_shared", nullable = false)
     private boolean locationShared = true;
 
+    @Column(name = "chat_muted", nullable = false)
+    private boolean chatMuted = false;
+
     @PrePersist
     protected void onCreate() {
         if (this.joinedAt == null) {
@@ -137,5 +140,13 @@ public class RoomMember {
 
     public void setLocationShared(boolean locationShared) {
         this.locationShared = locationShared;
+    }
+
+    public boolean isChatMuted() {
+        return chatMuted;
+    }
+
+    public void setChatMuted(boolean chatMuted) {
+        this.chatMuted = chatMuted;
     }
 }

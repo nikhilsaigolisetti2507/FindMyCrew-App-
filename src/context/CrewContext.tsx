@@ -266,7 +266,11 @@ export const CrewProvider: React.FC<{ children: React.ReactNode }> = ({
           incoming.eventType === 'CHAT_MESSAGE' ||
           incoming.eventType === 'CHAT_IMAGE');
 
-      if (!isCurrentlyViewingThatChat && Platform.OS !== 'web') {
+      const alreadyNotifiedViaPush =
+        Boolean(incoming.relatedMessageId) &&
+        Boolean(smartNotificationService?.hasMessageBeenNotified?.(incoming.relatedMessageId));
+
+      if (!isCurrentlyViewingThatChat && !alreadyNotifiedViaPush && Platform.OS !== 'web') {
         smartNotificationService?.presentPrivacySafeLocalNotification?.(incoming).catch(
           () => undefined
         );

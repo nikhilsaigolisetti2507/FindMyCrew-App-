@@ -108,20 +108,23 @@ function extractHostFromUrl(rawUrl: string): string | null {
 export function normalizeApiBaseUrl(rawUrl: string): string {
   let trimmed = rawUrl.trim().replace(/\/+$/, '');
 
-  // Prevent mixed-content blocking when a remote/tunnel frontend runs over HTTPS
-  if (Platform.OS === 'web') {
-    const webLoc =
-      typeof globalThis !== 'undefined' && 'location' in globalThis
-        ? (globalThis as { location?: { protocol?: string } }).location
+  // Prevent mixed-content blocking on HTTPS web pages and accidental cleartext HTTP
+  // requests to Railway or non-local public hosts in native release builds.
+  if (/^http:\/\//i.test(trimmed)) {
+    const targetHost = extractHostFromUrl(trimmed);
+    const webProtocol =
+      Platform.OS === 'web' &&
+      typeof globalThis !== 'undefined' &&
+      'location' in globalThis
+        ? (globalThis as { location?: { protocol?: string } }).location?.protocol
         : undefined;
-    if (
-      webLoc?.protocol === 'https:' &&
-      /^http:\/\//i.test(trimmed)
-    ) {
-      const targetHost = extractHostFromUrl(trimmed);
-      if (targetHost && !isPrivateOrLocalHost(targetHost)) {
-        trimmed = trimmed.replace(/^http:\/\//i, 'https://');
-      }
+    const isRailwayProdHost =
+      targetHost === 'findmycrew-app-production.up.railway.app';
+    const shouldUpgradeOnCurrentPlatform =
+      (Platform.OS === 'web' && webProtocol === 'https:') ||
+      (Platform.OS !== 'web' && (isRailwayProdHost || isReleaseRuntime()));
+    if (shouldUpgradeOnCurrentPlatform && targetHost && !isPrivateOrLocalHost(targetHost)) {
+      trimmed = trimmed.replace(/^http:\/\//i, 'https://');
     }
   }
 
@@ -790,7 +793,6 @@ export async function apiRequest<T>(
       if (
         Platform.OS !== 'web' &&
         method === 'GET' &&
-        !normalizedPath.startsWith('/health') &&
         !isTimeoutAbort
       ) {
         await new Promise((r) => setTimeout(r, 350));
@@ -812,7 +814,7 @@ export async function apiRequest<T>(
     let parsedJson: unknown = null;
     if (text) {
       try {
-        parsedJson = JSON.parse(text);
+        parsedJson = JSON.parse(text.replace(/^\uFEFF/, '').trim());
       } catch {
         parsedJson = null;
       }
@@ -1025,28 +1027,61 @@ interface HealthEndpointJson {
 }
 
 export async function checkBackendHealth(
-  timeoutMs = 4500
+  timeoutMs = DEFAULT_API_CONFIG.timeoutMs
 ): Promise<BackendHealthResult> {
   const baseUrl = resolveApiBaseUrl();
   try {
     const payload = await apiRequest<HealthEndpointJson | string>('/health', {
       method: 'GET',
+      authenticated: false,
       timeoutMs,
       accept: 'application/json, text/plain',
     });
     if (typeof payload === 'string') {
+      const trimmed = payload.trim();
+      if (/^\s*<!doctype|^\s*<html/i.test(trimmed)) {
+        return {
+          reachable: false,
+          baseUrl,
+          message: `Unexpected HTML response from ${baseUrl}/health. Check internet or captive portal connectivity.`,
+          errorType: 'BACKEND_UNAVAILABLE',
+        };
+      }
       return {
         reachable: true,
         baseUrl,
-        message: payload.trim() || 'FindMyCrew Backend is Running!',
+        message: trimmed || 'FindMyCrew Backend is Running!',
       };
     }
-    const dbConnected = payload.database?.connected ?? payload.status === 'UP';
+    const normalizedStatus =
+      typeof payload?.status === 'string'
+        ? payload.status.trim().toUpperCase()
+        : '';
+    const isStatusUp = normalizedStatus === 'UP';
+    const isStatusDown = normalizedStatus === 'DOWN';
+    const dbConnected =
+      typeof payload?.database?.connected === 'boolean'
+        ? payload.database.connected
+        : isStatusUp;
+
+    if (isStatusDown) {
+      return {
+        reachable: false,
+        baseUrl,
+        message:
+          payload?.message ??
+          'FindMyCrew backend is running, but the database is unavailable.',
+        errorType: 'DATABASE_UNAVAILABLE',
+        demoEnabled: payload?.demoEnabled,
+        databaseConnected: false,
+      };
+    }
+
     return {
       reachable: true,
       baseUrl,
-      message: payload.message ?? 'FindMyCrew Backend is Running!',
-      demoEnabled: payload.demoEnabled,
+      message: payload?.message ?? 'FindMyCrew Backend is Running!',
+      demoEnabled: payload?.demoEnabled,
       databaseConnected: dbConnected,
     };
   } catch (err) {

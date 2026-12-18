@@ -16,6 +16,12 @@ export interface RegisterPushTokenPayload {
   pushToken: string;
   platform: string;
   provider?: string;
+  deviceId?: string;
+  deviceName?: string;
+}
+
+export interface RoomChatMuteResponse {
+  muted: boolean;
 }
 
 export const notificationApiService = {
@@ -74,5 +80,28 @@ export const notificationApiService = {
       method: 'DELETE',
       authenticated: true,
     });
+  },
+
+  async getRoomChatMute(roomId: string): Promise<boolean> {
+    const res = await apiRequest<RoomChatMuteResponse>(
+      `/rooms/${encodeURIComponent(roomId)}/notifications/mute`,
+      {
+        method: 'GET',
+        authenticated: true,
+      }
+    );
+    return Boolean(res?.muted);
+  },
+
+  async updateRoomChatMute(roomId: string, muted: boolean): Promise<boolean> {
+    const res = await apiRequest<RoomChatMuteResponse>(
+      `/rooms/${encodeURIComponent(roomId)}/notifications/mute`,
+      {
+        method: 'PUT',
+        authenticated: true,
+        body: { muted },
+      }
+    );
+    return Boolean(res?.muted);
   },
 };

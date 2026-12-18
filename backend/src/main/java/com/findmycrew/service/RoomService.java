@@ -436,6 +436,22 @@ public void deleteRoom(UUID roomId, UUID requesterId) {
             .toList();
     }
 
+    @Transactional(readOnly = true)
+    public boolean isRoomChatMuted(UUID roomId, UUID userId) {
+        requireActiveRoom(roomId);
+        RoomMember member = requireActiveMembership(roomId, userId);
+        return member.isChatMuted();
+    }
+
+    @Transactional
+    public boolean updateRoomChatMute(UUID roomId, UUID userId, boolean muted) {
+        requireActiveRoom(roomId);
+        RoomMember member = requireActiveMembership(roomId, userId);
+        member.setChatMuted(muted);
+        roomMemberRepository.save(member);
+        return muted;
+    }
+
     public Room requireActiveRoom(UUID roomId) {
         Room room = roomRepository.findByIdWithCreator(roomId)
             .orElseThrow(() -> new ResourceNotFoundException("ROOM_NOT_FOUND", "Room not found."));

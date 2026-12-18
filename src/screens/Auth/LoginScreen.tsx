@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -21,6 +22,10 @@ import { useTheme } from '../../context/ThemeContext';
 import { RootStackParamList } from '../../types';
 import { useAuth, useToast } from '../../hooks';
 import { getApiErrorBannerTitle, restAuthApiService } from '../../services';
+import {
+  consumePendingInviteCode,
+  consumePendingNotificationTarget,
+} from '../../services/app/deepLinkState';
 import { validateEmail, validatePassword } from '../../utils';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Login'>;
@@ -43,6 +48,26 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
   const [authErrorTitle, setAuthErrorTitle] = useState<string>('Authentication Error');
   const [isCheckingHealth, setIsCheckingHealth] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
+  const isMountedRef = useRef(true);
+  const authErrorRef = useRef<{ error?: string; title: string }>({
+    error: undefined,
+    title: 'Authentication Error',
+  });
+  authErrorRef.current = { error: authError, title: authErrorTitle };
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const isConnectivityBannerTitle = (title: string) =>
+    title === 'Backend Server Unreachable' ||
+    title === 'Network Timeout' ||
+    title === 'Development Tunnel Unavailable' ||
+    title === 'Database Unavailable' ||
+    title === 'CORS / Connection Blocked';
 
   const runHealthCheck = useCallback(
     async (clearOnSuccess = false) => {
@@ -52,7 +77,17 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
       setIsCheckingHealth(true);
       try {
         const health = await restAuthApiService.checkHealth();
+        if (!isMountedRef.current) {
+          return;
+        }
         if (!health.reachable) {
+          if (
+            health.errorType === 'UNAUTHORIZED' ||
+            health.errorType === 'INVALID_TOKEN' ||
+            health.errorType === 'TOKEN_EXPIRED'
+          ) {
+            return;
+          }
           setAuthErrorTitle(
             health.errorType === 'TIMEOUT'
               ? 'Network Timeout'
@@ -65,12 +100,18 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
               : 'Backend Server Unreachable'
           );
           setAuthError(health.message);
-        } else if (clearOnSuccess) {
-          setAuthError(undefined);
-          showToast('Server Connected', 'Backend API is reachable.', 'success');
+        } else {
+          if (clearOnSuccess || isConnectivityBannerTitle(authErrorRef.current.title)) {
+            setAuthError(undefined);
+          }
+          if (clearOnSuccess) {
+            showToast('Server Connected', 'Backend API is reachable.', 'success');
+          }
         }
       } finally {
-        setIsCheckingHealth(false);
+        if (isMountedRef.current) {
+          setIsCheckingHealth(false);
+        }
       }
     },
     [showToast]
@@ -78,6 +119,28 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
 
   useEffect(() => {
     void runHealthCheck(false);
+  }, [runHealthCheck]);
+
+  useEffect(() => {
+    if (typeof AppState?.addEventListener !== 'function') {
+      return;
+    }
+    let lastState: string = AppState.currentState ?? 'active';
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      const wasBackground = lastState !== 'active';
+      lastState = nextState;
+      if (
+        wasBackground &&
+        nextState === 'active' &&
+        authErrorRef.current.error &&
+        isConnectivityBannerTitle(authErrorRef.current.title)
+      ) {
+        void runHealthCheck(false);
+      }
+    });
+    return () => {
+      subscription?.remove?.();
+    };
   }, [runHealthCheck]);
 
   const handleLogin = async () => {
@@ -98,6 +161,35 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
     try {
       const loggedIn = await login({ email, password, rememberMe });
       showToast('Welcome back!', `Signed in as ${loggedIn.fullName}.`, 'success');
+      const pendingInvite = await consumePendingInviteCode();
+      if (pendingInvite) {
+        navigation.reset({
+          index: 1,
+          routes: [
+            { name: 'MainTabs' },
+            { name: 'JoinRoom', params: { prefilledCode: pendingInvite } },
+          ],
+        });
+        return;
+      }
+      const pendingNotif = consumePendingNotificationTarget();
+      if (pendingNotif?.roomId) {
+        navigation.reset({
+          index: 1,
+          routes: [
+            { name: 'MainTabs' },
+            { name: 'RoomChat', params: { roomId: pendingNotif.roomId } },
+          ],
+        });
+        return;
+      }
+      if (pendingNotif?.screen === 'Notifications') {
+        navigation.reset({
+          index: 1,
+          routes: [{ name: 'MainTabs' }, { name: 'Notifications' }],
+        });
+        return;
+      }
       navigation.replace('MainTabs');
     } catch (err) {
       const title = getApiErrorBannerTitle(err, 'Sign In Failed');

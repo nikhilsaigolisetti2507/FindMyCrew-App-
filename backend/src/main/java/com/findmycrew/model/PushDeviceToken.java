@@ -36,7 +36,7 @@ public class PushDeviceToken {
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
-    @Column(name = "push_token", nullable = false, length = 255)
+    @Column(name = "push_token", nullable = false, length = 512)
     private String pushToken;
 
     @Column(name = "platform", nullable = false, length = 16)
@@ -45,13 +45,24 @@ public class PushDeviceToken {
     @Column(name = "provider", nullable = false, length = 32)
     private String provider = "EXPO_PUSH";
 
+    @Column(name = "device_id", length = 128)
+    private String deviceId;
+
+    @Column(name = "device_name", length = 120)
+    private String deviceName;
+
+    @Column(name = "last_seen_at")
+    private Instant lastSeenAt;
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
     @PrePersist
     @PreUpdate
     protected void onTouch() {
-        this.updatedAt = Instant.now();
+        Instant now = Instant.now();
+        this.updatedAt = now;
+        this.lastSeenAt = now;
     }
 
     public UUID getId() {
@@ -88,6 +99,30 @@ public class PushDeviceToken {
 
     public void setProvider(String provider) {
         this.provider = provider;
+    }
+
+    public String getDeviceId() {
+        return deviceId;
+    }
+
+    public void setDeviceId(String deviceId) {
+        this.deviceId = deviceId;
+    }
+
+    public String getDeviceName() {
+        return deviceName;
+    }
+
+    public void setDeviceName(String deviceName) {
+        this.deviceName = deviceName;
+    }
+
+    public Instant getLastSeenAt() {
+        return lastSeenAt;
+    }
+
+    public void setLastSeenAt(Instant lastSeenAt) {
+        this.lastSeenAt = lastSeenAt;
     }
 
     public Instant getUpdatedAt() {

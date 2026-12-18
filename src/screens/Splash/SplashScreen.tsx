@@ -6,6 +6,11 @@ import { AppTheme, radius, spacing } from '../../theme';
 import { useTheme } from '../../context/ThemeContext';
 import { RootStackParamList } from '../../types';
 import { useAuth } from '../../hooks';
+import {
+  consumePendingNotificationTarget,
+  getPendingInviteCodeSync,
+  setPendingInviteCode,
+} from '../../services/app/deepLinkState';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Splash'>;
 
@@ -43,7 +48,43 @@ export const SplashScreen: React.FC<Props> = ({ navigation }) => {
     if (isRestoringSession) return;
 
     const timer = setTimeout(() => {
+      const navState = navigation.getState?.();
+      const topRouteName = navState?.routes?.[navState.index ?? 0]?.name;
+      if (topRouteName && topRouteName !== 'Splash') {
+        return;
+      }
+
       if (isAuthenticated) {
+        const pendingInvite = getPendingInviteCodeSync();
+        if (pendingInvite) {
+          void setPendingInviteCode(null);
+          navigation.reset({
+            index: 1,
+            routes: [
+              { name: 'MainTabs' },
+              { name: 'JoinRoom', params: { prefilledCode: pendingInvite } },
+            ],
+          });
+          return;
+        }
+        const pendingNotif = consumePendingNotificationTarget();
+        if (pendingNotif?.roomId) {
+          navigation.reset({
+            index: 1,
+            routes: [
+              { name: 'MainTabs' },
+              { name: 'RoomChat', params: { roomId: pendingNotif.roomId } },
+            ],
+          });
+          return;
+        }
+        if (pendingNotif?.screen === 'Notifications') {
+          navigation.reset({
+            index: 1,
+            routes: [{ name: 'MainTabs' }, { name: 'Notifications' }],
+          });
+          return;
+        }
         navigation.replace('MainTabs');
       } else if (hasCompletedOnboarding) {
         navigation.replace('Login');

@@ -1,5 +1,6 @@
 export * from './api';
 export * from './app/androidDownload';
+export * from './app/deepLinkState';
 export * from './location';
 export * from './map/placesAndDirectionsService';
 export * from './media';

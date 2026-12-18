@@ -1,6 +1,7 @@
 package com.findmycrew.service;
 
 import com.findmycrew.dto.CreateInvitationRequest;
+import com.findmycrew.dto.InvitationPreviewDto;
 import com.findmycrew.dto.JoinRoomRequest;
 import com.findmycrew.dto.RoomDetailsDto;
 import com.findmycrew.dto.RoomDto;
@@ -194,6 +195,127 @@ public class InvitationService {
 
         log.info("Revoked invitation id={} roomId={} byAdminId={}", invitationId, roomId, requesterId);
         return RoomInvitationDto.from(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public InvitationPreviewDto previewInvitationByCode(String rawCode) {
+        String normalizedCode = InviteCodeGenerator.normalizeCode(rawCode);
+        if (normalizedCode.isBlank()) {
+            return new InvitationPreviewDto(
+                false,
+                "INVALID",
+                "",
+                null,
+                null,
+                null,
+                false,
+                0,
+                null,
+                "Invitation code is required."
+            );
+        }
+
+        Optional<RoomInvitation> invitationOpt = invitationRepository.findByInvitationCodeWithRoom(normalizedCode);
+        if (invitationOpt.isEmpty()) {
+            return new InvitationPreviewDto(
+                false,
+                "INVALID",
+                normalizedCode,
+                null,
+                null,
+                null,
+                false,
+                0,
+                null,
+                "Invalid invitation code. Verify the code or ask your friend for a fresh link."
+            );
+        }
+
+        RoomInvitation invitation = invitationOpt.get();
+        Room room = invitation.getRoom();
+        if (room == null || !room.isActive()) {
+            return new InvitationPreviewDto(
+                false,
+                "ROOM_INACTIVE",
+                normalizedCode,
+                null,
+                null,
+                null,
+                false,
+                0,
+                invitation.getExpiresAt(),
+                "This room is no longer active."
+            );
+        }
+
+        boolean supersededOpenCode = invitation.getInvitedUser() == null
+            && !normalizedCode.equalsIgnoreCase(room.getInviteCode());
+        if (invitation.getStatus() == InvitationStatus.REVOKED || supersededOpenCode) {
+            return new InvitationPreviewDto(
+                false,
+                "REVOKED",
+                normalizedCode,
+                room.getRoomName(),
+                room.getIconName(),
+                room.getAccentColor(),
+                room.isRequireApproval(),
+                0,
+                invitation.getExpiresAt(),
+                "This invitation link has been revoked or replaced by a newer code."
+            );
+        }
+
+        if (invitation.getStatus() == InvitationStatus.EXPIRED
+            || invitation.getExpiresAt().isBefore(Instant.now())) {
+            return new InvitationPreviewDto(
+                false,
+                "EXPIRED",
+                normalizedCode,
+                room.getRoomName(),
+                room.getIconName(),
+                room.getAccentColor(),
+                room.isRequireApproval(),
+                0,
+                invitation.getExpiresAt(),
+                "This invitation link has expired. Ask a room admin for a new code."
+            );
+        }
+
+        if (invitation.getStatus() == InvitationStatus.FULL
+            || (invitation.getMaxUses() != null
+                && invitation.getUsageCount() >= invitation.getMaxUses())) {
+            return new InvitationPreviewDto(
+                false,
+                "FULL",
+                normalizedCode,
+                room.getRoomName(),
+                room.getIconName(),
+                room.getAccentColor(),
+                room.isRequireApproval(),
+                0,
+                invitation.getExpiresAt(),
+                "This invitation link has reached its maximum number of uses."
+            );
+        }
+
+        int memberCount = (int) roomMemberRepository.countByRoomIdAndMembershipStatus(
+            room.getId(),
+            MembershipStatus.ACTIVE
+        );
+        return new InvitationPreviewDto(
+            true,
+            "ACTIVE",
+            normalizedCode,
+            room.getRoomName(),
+            room.getIconName(),
+            room.getAccentColor(),
+            room.isRequireApproval(),
+            memberCount,
+            invitation.getExpiresAt(),
+            room.isRequireApproval()
+                ? "Sign in with FindMyCrew to request access to this private room."
+                : "Sign in with FindMyCrew to join this private room."
+        );
     }
 
     @Transactional(noRollbackFor = BadRequestException.class)

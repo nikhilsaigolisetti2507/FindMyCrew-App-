@@ -19,6 +19,10 @@ import { RootStackParamList } from '../../types';
 import { useAuth, useToast } from '../../hooks';
 import { getApiErrorBannerTitle, mediaApiService } from '../../services';
 import {
+  consumePendingInviteCode,
+  consumePendingNotificationTarget,
+} from '../../services/app/deepLinkState';
+import {
   validateConfirmPassword,
   validateEmail,
   validateFullName,
@@ -115,6 +119,32 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
     setStep(2);
   };
 
+  const finishPostRegisterNavigation = async () => {
+    const pendingInvite = await consumePendingInviteCode();
+    if (pendingInvite) {
+      navigation.reset({
+        index: 1,
+        routes: [
+          { name: 'MainTabs' },
+          { name: 'JoinRoom', params: { prefilledCode: pendingInvite } },
+        ],
+      });
+      return;
+    }
+    const pendingNotif = consumePendingNotificationTarget();
+    if (pendingNotif?.roomId) {
+      navigation.reset({
+        index: 1,
+        routes: [
+          { name: 'MainTabs' },
+          { name: 'RoomChat', params: { roomId: pendingNotif.roomId } },
+        ],
+      });
+      return;
+    }
+    navigation.replace('MainTabs');
+  };
+
   const handleCompleteRegistration = async (skipOptionalFields: boolean) => {
     if (isCompletingSignup || isLoading) return;
     const resolvedUsername = username.trim() || deriveUsername(fullName);
@@ -157,7 +187,7 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
             'Your account is ready. Profile photo upload failed — you can retry from Profile.',
             'info'
           );
-          navigation.replace('MainTabs');
+          await finishPostRegisterNavigation();
           return;
         }
       }
@@ -167,7 +197,7 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
         'Welcome to FindMyCrew! Location sharing stays paused until you enable it.',
         'success'
       );
-      navigation.replace('MainTabs');
+      await finishPostRegisterNavigation();
     } catch (err) {
       const title = getApiErrorBannerTitle(err, 'Registration Error');
       const message =

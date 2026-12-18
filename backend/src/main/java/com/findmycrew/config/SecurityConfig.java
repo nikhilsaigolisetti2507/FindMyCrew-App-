@@ -91,8 +91,8 @@ public class SecurityConfig {
                 .requestMatchers(CorsUtils::isPreFlightRequest).permitAll()
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/media/**").permitAll()
-                .requestMatchers(HttpMethod.GET, "/api/app/download/**").permitAll()
-                .requestMatchers(HttpMethod.HEAD, "/api/app/download/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/app/download/**", "/downloads/**", "/.well-known/assetlinks.json", "/api/invitations/preview/**").permitAll()
+                .requestMatchers(HttpMethod.HEAD, "/api/app/download/**", "/downloads/**").permitAll()
                 .requestMatchers(
                     "/api/auth/register",
                     "/api/auth/login",

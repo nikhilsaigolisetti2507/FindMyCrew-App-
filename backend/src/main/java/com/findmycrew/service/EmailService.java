@@ -1,13 +1,23 @@
 package com.findmycrew.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.findmycrew.exception.EmailDeliveryException;
+import jakarta.annotation.PostConstruct;
 import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
+import java.net.URI;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,14 +34,19 @@ import org.springframework.stereotype.Service;
 
 /**
  * Sends transactional FindMyCrew security emails (such as 8-character Forgot Password reset codes)
- * through Spring Boot's configured JavaMailSender (Gmail SMTP via MAIL_USERNAME / MAIL_APP_PASSWORD).
+ * through Spring Boot's configured JavaMailSender (SMTP port 587 STARTTLS / 465 SSL via
+ * MAIL_USERNAME + MAIL_APP_PASSWORD) or optional Resend HTTPS API (RESEND_API_KEY) when
+ * cloud environments restrict outbound SMTP ports.
  */
 @Service
 public class EmailService {
 
     private static final Logger log = LoggerFactory.getLogger(EmailService.class);
     private static final int DEFAULT_RESET_EXPIRY_MINUTES = 30;
+    private static final int DEFAULT_SMTP_PORT = 587;
     private static final String DEFAULT_RESET_PASSWORD_URL = "http://localhost:8081/reset-password";
+    private static final String RESEND_EMAILS_ENDPOINT = "https://api.resend.com/emails";
+    private static final ObjectMapper SHARED_MAPPER = new ObjectMapper();
 
     public enum DeliveryOutcome {
         SENT,
@@ -41,10 +56,13 @@ public class EmailService {
     private final JavaMailSender javaMailSender;
     private final Environment environment;
     private final String mailHost;
+    private final int mailPort;
     private final String mailUsername;
     private final String mailPassword;
     private final String mailFrom;
     private final String resetPasswordUrl;
+    private final String resendApiKey;
+    private final HttpClient httpClient;
 
     public EmailService(
         ObjectProvider<JavaMailSender> mailSenderProvider,
@@ -58,10 +76,34 @@ public class EmailService {
             mailSenderProvider,
             environment,
             mailHost,
+            DEFAULT_SMTP_PORT,
             mailUsername,
             mailPassword,
             mailFrom,
-            DEFAULT_RESET_PASSWORD_URL
+            DEFAULT_RESET_PASSWORD_URL,
+            ""
+        );
+    }
+
+    public EmailService(
+        ObjectProvider<JavaMailSender> mailSenderProvider,
+        Environment environment,
+        String mailHost,
+        String mailUsername,
+        String mailPassword,
+        String mailFrom,
+        String resetPasswordUrl
+    ) {
+        this(
+            mailSenderProvider,
+            environment,
+            mailHost,
+            DEFAULT_SMTP_PORT,
+            mailUsername,
+            mailPassword,
+            mailFrom,
+            resetPasswordUrl,
+            ""
         );
     }
 
@@ -70,20 +112,27 @@ public class EmailService {
         ObjectProvider<JavaMailSender> mailSenderProvider,
         Environment environment,
         @Value("${spring.mail.host:}") String mailHost,
+        @Value("${spring.mail.port:587}") int mailPort,
         @Value("${spring.mail.username:}") String mailUsername,
         @Value("${spring.mail.password:}") String mailPassword,
         @Value("${app.mail.from:}") String mailFrom,
-        @Value("${app.auth.reset-password-url:http://localhost:8081/reset-password}") String resetPasswordUrl
+        @Value("${app.auth.reset-password-url:http://localhost:8081/reset-password}") String resetPasswordUrl,
+        @Value("${app.mail.resend-api-key:}") String resendApiKey
     ) {
-        this.javaMailSender = mailSenderProvider.getIfAvailable();
+        this.javaMailSender = mailSenderProvider != null ? mailSenderProvider.getIfAvailable() : null;
         this.environment = environment;
         this.mailHost = mailHost != null ? mailHost.trim() : "";
+        this.mailPort = mailPort > 0 ? mailPort : DEFAULT_SMTP_PORT;
         String resolvedUsername = stripSurroundingQuotes(mailUsername);
         String resolvedPassword = normalizeAppPassword(this.mailHost, mailPassword);
         String resolvedFrom = stripSurroundingQuotes(mailFrom);
         this.resetPasswordUrl = resetPasswordUrl != null && !resetPasswordUrl.isBlank()
             ? resetPasswordUrl.trim()
             : DEFAULT_RESET_PASSWORD_URL;
+        this.resendApiKey = stripSurroundingQuotes(resendApiKey);
+        this.httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10))
+            .build();
 
         // In dev profile, if OS env overrides MAIL_USERNAME with a malformed address (such as duplicated domain),
         // recover cleanly from local .env files while preserving intentionally blank unconfigured test setups.
@@ -108,22 +157,21 @@ public class EmailService {
         this.mailPassword = resolvedPassword;
         this.mailFrom = resolvedFrom;
 
-        // Ensure Gmail App Passwords pasted with 4-char spacing and TLS settings work cleanly on JavaMailSenderImpl
-        if (this.javaMailSender instanceof JavaMailSenderImpl impl && isConfigured()) {
+        // Ensure Gmail App Passwords pasted with spaces and port 587 STARTTLS vs 465 SSL work cleanly
+        if (this.javaMailSender instanceof JavaMailSenderImpl impl && isSmtpConfigured()) {
             if ((impl.getHost() == null || impl.getHost().isBlank()) && !this.mailHost.isEmpty()) {
                 impl.setHost(this.mailHost);
             }
             if (impl.getPort() <= 0) {
-                impl.setPort(587);
+                impl.setPort(this.mailPort);
             }
+            int effectivePort = impl.getPort() > 0 ? impl.getPort() : this.mailPort;
             impl.setUsername(this.mailUsername);
             impl.setPassword(this.mailPassword);
             Properties props = impl.getJavaMailProperties();
             if (props != null) {
                 props.putIfAbsent("mail.transport.protocol", "smtp");
                 props.putIfAbsent("mail.smtp.auth", "true");
-                props.putIfAbsent("mail.smtp.starttls.enable", "true");
-                props.putIfAbsent("mail.smtp.starttls.required", "true");
                 props.putIfAbsent("mail.smtp.connectiontimeout", "15000");
                 props.putIfAbsent("mail.smtp.timeout", "15000");
                 props.putIfAbsent("mail.smtp.writetimeout", "15000");
@@ -131,14 +179,45 @@ public class EmailService {
                 if (!this.mailHost.isEmpty()) {
                     props.putIfAbsent("mail.smtp.ssl.trust", this.mailHost);
                 }
+                if (effectivePort == 465) {
+                    props.put("mail.smtp.ssl.enable", "true");
+                    props.put("mail.smtp.starttls.enable", "false");
+                    props.put("mail.smtp.starttls.required", "false");
+                    props.put("mail.smtp.socketFactory.port", "465");
+                    props.put("mail.smtp.socketFactory.class", "javax.net.ssl.SSLSocketFactory");
+                } else {
+                    props.putIfAbsent("mail.smtp.starttls.enable", "true");
+                    props.putIfAbsent("mail.smtp.starttls.required", "true");
+                }
             }
         }
     }
 
-    public boolean isConfigured() {
+    @PostConstruct
+    void logMailReadiness() {
+        log.info(
+            "Mail configuration initialized host={} port={} smtpConfigured={} resendApiConfigured={} fromConfigured={} resetPasswordUrl={}",
+            mailHost.isEmpty() ? "(none)" : mailHost,
+            mailPort,
+            isSmtpConfigured(),
+            isResendApiConfigured(),
+            !mailFrom.isEmpty(),
+            resetPasswordUrl
+        );
+    }
+
+    public boolean isSmtpConfigured() {
         return javaMailSender != null
             && !mailUsername.isEmpty()
             && !mailPassword.isEmpty();
+    }
+
+    public boolean isResendApiConfigured() {
+        return !resendApiKey.isEmpty() && isValidEmailAddress(resolveEffectiveSender());
+    }
+
+    public boolean isConfigured() {
+        return isSmtpConfigured() || isResendApiConfigured();
     }
 
     public DeliveryOutcome sendPasswordResetEmail(
@@ -224,62 +303,129 @@ public class EmailService {
         String failureMessage
     ) {
         if (!isConfigured()) {
-            boolean isDevOrTest = environment.acceptsProfiles(Profiles.of("dev", "test"));
+            boolean isDevOrTest = environment != null
+                && environment.acceptsProfiles(Profiles.of("dev", "test"));
             if (!isDevOrTest) {
                 throw new EmailDeliveryException(
-                    "Email service is not configured. Set MAIL_USERNAME and MAIL_APP_PASSWORD.",
+                    "EMAIL_DELIVERY_FAILED",
+                    "Email service is not configured. Set MAIL_USERNAME and MAIL_APP_PASSWORD (or RESEND_API_KEY + MAIL_FROM).",
                     null
                 );
             }
             log.warn(
-                "Skipping transactional email delivery because MAIL_USERNAME / MAIL_APP_PASSWORD are not set."
+                "Skipping transactional email delivery because neither SMTP nor RESEND_API_KEY is configured."
             );
             return DeliveryOutcome.SKIPPED_UNCONFIGURED;
         }
 
-        if (!isValidEmailAddress(mailUsername)) {
-            log.error("Configured MAIL_USERNAME is invalid; unable to send transactional email.");
+        String sender = resolveEffectiveSender();
+        if (!isValidEmailAddress(sender)) {
+            log.error("Configured email sender (MAIL_FROM / MAIL_USERNAME) is invalid; unable to send transactional email.");
             throw new EmailDeliveryException(
                 "EMAIL_DELIVERY_FAILED",
                 failureMessage,
                 null
             );
         }
-
-        String sender = (!mailFrom.isEmpty() && isValidEmailAddress(mailFrom))
-            ? mailFrom
-            : mailUsername;
-        if (mailHost.toLowerCase(Locale.ROOT).contains("gmail.com")
-            && !sender.equalsIgnoreCase(mailUsername)) {
-            log.warn("Configured MAIL_FROM does not match authenticated Gmail MAIL_USERNAME; using MAIL_USERNAME as sender.");
-            sender = mailUsername;
-        }
         String cleanRecipient = recipientEmail.trim().toLowerCase(Locale.ROOT);
 
-        SimpleMailMessage message = new SimpleMailMessage();
-        message.setFrom(sender);
-        message.setTo(cleanRecipient);
-        message.setSubject(subject);
-        message.setText(body);
+        if (isSmtpConfigured()) {
+            SimpleMailMessage message = new SimpleMailMessage();
+            message.setFrom(sender);
+            message.setTo(cleanRecipient);
+            message.setSubject(subject);
+            message.setText(body);
 
-        try {
-            javaMailSender.send(message);
-            log.info("Dispatched transactional email via SMTP host={}", mailHost);
+            try {
+                javaMailSender.send(message);
+                log.info("Dispatched transactional email via SMTP host={} port={}", mailHost, mailPort);
+                return DeliveryOutcome.SENT;
+            } catch (MailException ex) {
+                Throwable root = unwrapRootCause(ex);
+                log.error(
+                    "SMTP delivery failed host={} port={} senderConfigured={} causeType={} causeMessage={}",
+                    mailHost,
+                    mailPort,
+                    !sender.isEmpty(),
+                    root.getClass().getSimpleName(),
+                    sanitizeDiagnostics(root.getMessage(), codeForRedaction)
+                );
+                if (!isResendApiConfigured()) {
+                    throw new EmailDeliveryException(
+                        "EMAIL_DELIVERY_FAILED",
+                        failureMessage,
+                        ex
+                    );
+                }
+                log.info("Attempting HTTPS fallback via Resend API after SMTP failure.");
+            }
+        }
+
+        if (isResendApiConfigured()) {
+            sendViaResendHttpApi(sender, cleanRecipient, subject, body, codeForRedaction, failureMessage);
             return DeliveryOutcome.SENT;
-        } catch (MailException ex) {
-            Throwable root = unwrapRootCause(ex);
+        }
+
+        throw new EmailDeliveryException("EMAIL_DELIVERY_FAILED", failureMessage, null);
+    }
+
+    private String resolveEffectiveSender() {
+        String candidate = (!mailFrom.isEmpty() && isValidEmailAddress(mailFrom))
+            ? mailFrom
+            : (isValidEmailAddress(mailUsername) ? mailUsername : "");
+        if (mailHost.toLowerCase(Locale.ROOT).contains("gmail.com")
+            && isValidEmailAddress(mailUsername)
+            && !candidate.equalsIgnoreCase(mailUsername)) {
+            log.warn("Configured MAIL_FROM does not match authenticated Gmail MAIL_USERNAME; using MAIL_USERNAME as sender.");
+            candidate = mailUsername;
+        }
+        return candidate;
+    }
+
+    private void sendViaResendHttpApi(
+        String sender,
+        String recipient,
+        String subject,
+        String textBody,
+        String codeForRedaction,
+        String failureMessage
+    ) {
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("from", sender);
+            payload.put("to", List.of(recipient));
+            payload.put("subject", subject);
+            payload.put("text", textBody);
+
+            String json = SHARED_MAPPER.writeValueAsString(payload);
+            HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(RESEND_EMAILS_ENDPOINT))
+                .timeout(Duration.ofSeconds(12))
+                .header("Authorization", "Bearer " + resendApiKey)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json))
+                .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                log.error(
+                    "Resend HTTPS email delivery failed status={} body={}",
+                    response.statusCode(),
+                    sanitizeDiagnostics(response.body(), codeForRedaction)
+                );
+                throw new EmailDeliveryException("EMAIL_DELIVERY_FAILED", failureMessage, null);
+            }
+            log.info("Dispatched transactional email via Resend HTTPS API.");
+        } catch (EmailDeliveryException ex) {
+            throw ex;
+        } catch (Exception ex) {
             log.error(
-                "SMTP delivery failed host={} senderConfigured={} causeType={} causeMessage={}",
-                mailHost,
-                !sender.isEmpty(),
-                root.getClass().getSimpleName(),
-                sanitizeDiagnostics(root.getMessage(), codeForRedaction)
+                "Resend HTTPS email delivery error causeType={} message={}",
+                ex.getClass().getSimpleName(),
+                sanitizeDiagnostics(ex.getMessage(), codeForRedaction)
             );
-            throw new EmailDeliveryException(
-                "EMAIL_DELIVERY_FAILED",
-                failureMessage,
-                ex
-            );
+            throw new EmailDeliveryException("EMAIL_DELIVERY_FAILED", failureMessage, ex);
         }
     }
 
@@ -303,6 +449,9 @@ public class EmailService {
         }
         if (!mailPassword.isEmpty()) {
             sanitized = sanitized.replace(mailPassword, "***");
+        }
+        if (!resendApiKey.isEmpty()) {
+            sanitized = sanitized.replace(resendApiKey, "***");
         }
         if (!mailUsername.isEmpty()) {
             sanitized = sanitized.replace(mailUsername, "***@***");

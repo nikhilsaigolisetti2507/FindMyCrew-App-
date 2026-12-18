@@ -1,6 +1,7 @@
 package com.findmycrew.controller;
 
 import com.findmycrew.dto.CreateInvitationRequest;
+import com.findmycrew.dto.InvitationPreviewDto;
 import com.findmycrew.dto.JoinRoomRequest;
 import com.findmycrew.dto.MessageResponseDto;
 import com.findmycrew.dto.RoomDetailsDto;
@@ -87,6 +88,11 @@ public class InvitationController {
         @Valid @RequestBody JoinRoomRequest request
     ) {
         return joinByCode(principal, request);
+    }
+
+    @GetMapping("/invitations/preview/{code}")
+    public ResponseEntity<InvitationPreviewDto> previewInvitation(@PathVariable String code) {
+        return ResponseEntity.ok(invitationService.previewInvitationByCode(code));
     }
 
     @GetMapping("/invitations/incoming")

@@ -40,11 +40,18 @@
         <category android:name="android.intent.category.BROWSABLE"/>
         <data android:scheme="findmycrew" android:host="reset-password"/>
       </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <category android:name="android.intent.category.BROWSABLE"/>
+        <data android:scheme="findmycrew" android:host="join"/>
+      </intent-filter>
       <intent-filter android:autoVerify="true">
         <action android:name="android.intent.action.VIEW"/>
         <category android:name="android.intent.category.DEFAULT"/>
         <category android:name="android.intent.category.BROWSABLE"/>
         <data android:scheme="https" android:host="findmycrew.app" android:pathPrefix="/reset-password"/>
+        <data android:scheme="https" android:host="findmycrew.app" android:pathPrefix="/join"/>
       </intent-filter>
     </activity>
     <service

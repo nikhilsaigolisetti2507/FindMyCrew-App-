@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import {
   createNavigationContainerRef,
@@ -32,6 +32,14 @@ import {
 } from '../screens';
 import { RootStackParamList } from '../types';
 import { useAuth, useTheme } from '../hooks';
+import {
+  consumePendingNotificationTarget,
+  notificationApiService,
+  PendingNotificationTarget,
+  setPendingNotificationTarget,
+  smartNotificationService,
+} from '../services';
+import { extractInviteCodeFromQrPayload } from '../utils';
 import { MainTabsNavigator } from './MainTabsNavigator';
 import { WebAppInstallBanner } from '../components/common/WebAppInstallBanner';
 
@@ -42,6 +50,56 @@ export const RootNavigator: React.FC = () => {
   const { theme } = useTheme();
   const { isAuthenticated, isRestoringSession } = useAuth();
   const wasAuthenticatedRef = useRef(isAuthenticated);
+  const authReadyRef = useRef(false);
+  authReadyRef.current = isAuthenticated && !isRestoringSession;
+
+  const navigateToNotificationTarget = useCallback(
+    (target: PendingNotificationTarget) => {
+      if (!navigationRef.isReady()) {
+        setPendingNotificationTarget(target);
+        return;
+      }
+      if (target.notificationId) {
+        notificationApiService.markRead(target.notificationId).catch(() => undefined);
+      }
+      if (target.roomId) {
+        navigationRef.navigate('RoomChat', { roomId: target.roomId });
+        return;
+      }
+      navigationRef.navigate('Notifications');
+    },
+    []
+  );
+
+  useEffect(() => {
+    const unsubscribe = smartNotificationService?.subscribeNotificationTaps?.((target) => {
+      if (authReadyRef.current && navigationRef.isReady()) {
+        const currentRoute = navigationRef.getCurrentRoute()?.name;
+        if (currentRoute && currentRoute !== 'Splash') {
+          navigateToNotificationTarget(target);
+          return;
+        }
+      }
+      setPendingNotificationTarget(target);
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, [navigateToNotificationTarget]);
+
+  useEffect(() => {
+    if (!isAuthenticated || isRestoringSession || !navigationRef.isReady()) {
+      return;
+    }
+    const currentRoute = navigationRef.getCurrentRoute()?.name;
+    if (currentRoute === 'Splash' || currentRoute === 'Login' || currentRoute === 'Register') {
+      return;
+    }
+    const pending = consumePendingNotificationTarget();
+    if (pending) {
+      navigateToNotificationTarget(pending);
+    }
+  }, [isAuthenticated, isRestoringSession, navigateToNotificationTarget]);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -120,6 +178,19 @@ export const RootNavigator: React.FC = () => {
           Register: 'register',
           ForgotPassword: 'forgot-password',
           ResetPassword: 'reset-password',
+          JoinRoom: {
+            path: 'join/:prefilledCode?',
+            parse: {
+              prefilledCode: (rawCode: string) => {
+                try {
+                  return extractInviteCodeFromQrPayload(decodeURIComponent(rawCode));
+                } catch {
+                  return extractInviteCodeFromQrPayload(rawCode);
+                }
+              },
+            },
+          },
+          RoomChat: 'rooms/:roomId/chat',
           About: 'about',
         },
       },
