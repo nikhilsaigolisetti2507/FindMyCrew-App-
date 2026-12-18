@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { NativeModules, Platform } from 'react-native';
 import { restAuthApiService } from '../services/api/restAuthClient';
 import {
@@ -5,7 +7,9 @@ import {
   checkBackendHealth,
   getApiErrorBannerTitle,
   isAndroidEmulator,
+  PRODUCTION_API_BASE_URL,
   resolveApiBaseUrl,
+  resolveMediaUrl,
   resolveWsBaseUrl,
 } from '../services/api/httpClient';
 import { tokenStorage } from '../services/storage/tokenStorage';
@@ -16,6 +20,8 @@ describe('restAuthApiService & JWT tokenStorage', () => {
   const originalEnvEmulatorUrl = process.env.EXPO_PUBLIC_ANDROID_EMULATOR_API_BASE_URL;
   const originalEnvPhysicalUrl = process.env.EXPO_PUBLIC_ANDROID_PHYSICAL_API_BASE_URL;
   const originalEnvMobileUrl = process.env.EXPO_PUBLIC_MOBILE_API_BASE_URL;
+  const originalEnvTunnelUrl = process.env.EXPO_PUBLIC_BACKEND_TUNNEL_URL;
+  const originalEasProfile = process.env.EAS_BUILD_PROFILE;
   const originalPlatformOS = Platform.OS;
   const originalPlatformConstants = Platform.constants;
 
@@ -24,6 +30,8 @@ describe('restAuthApiService & JWT tokenStorage', () => {
     delete process.env.EXPO_PUBLIC_ANDROID_EMULATOR_API_BASE_URL;
     delete process.env.EXPO_PUBLIC_ANDROID_PHYSICAL_API_BASE_URL;
     delete process.env.EXPO_PUBLIC_MOBILE_API_BASE_URL;
+    delete process.env.EXPO_PUBLIC_BACKEND_TUNNEL_URL;
+    delete process.env.EAS_BUILD_PROFILE;
     Object.defineProperty(Platform, 'OS', {
       configurable: true,
       value: originalPlatformOS,
@@ -57,6 +65,16 @@ describe('restAuthApiService & JWT tokenStorage', () => {
       process.env.EXPO_PUBLIC_MOBILE_API_BASE_URL = originalEnvMobileUrl;
     } else {
       delete process.env.EXPO_PUBLIC_MOBILE_API_BASE_URL;
+    }
+    if (originalEnvTunnelUrl !== undefined) {
+      process.env.EXPO_PUBLIC_BACKEND_TUNNEL_URL = originalEnvTunnelUrl;
+    } else {
+      delete process.env.EXPO_PUBLIC_BACKEND_TUNNEL_URL;
+    }
+    if (originalEasProfile !== undefined) {
+      process.env.EAS_BUILD_PROFILE = originalEasProfile;
+    } else {
+      delete process.env.EAS_BUILD_PROFILE;
     }
     Object.defineProperty(Platform, 'OS', {
       configurable: true,
@@ -525,11 +543,87 @@ describe('restAuthApiService & JWT tokenStorage', () => {
       expect(resolveWsBaseUrl()).toBe('ws://10.0.2.2:8080/ws');
 
       // Production override ignores private LAN IPs completely
-      process.env.EXPO_PUBLIC_API_BASE_URL = 'https://api.findmycrew.app/api';
-      expect(resolveApiBaseUrl()).toBe('https://api.findmycrew.app/api');
-      expect(resolveWsBaseUrl()).toBe('wss://api.findmycrew.app/ws');
+      process.env.EXPO_PUBLIC_API_BASE_URL = 'https://findmycrew-app-production.up.railway.app/api';
+      expect(resolveApiBaseUrl()).toBe('https://findmycrew-app-production.up.railway.app/api');
+      expect(resolveWsBaseUrl()).toBe('wss://findmycrew-app-production.up.railway.app/ws');
     } finally {
       NativeModules.SourceCode = prevSourceCode;
+    }
+  });
+
+  it('configures EAS production to target Railway HTTPS backend and blocks localhost/LAN fallbacks in Android production', async () => {
+    const easJson = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '../../eas.json'), 'utf8')
+    ) as {
+      build?: {
+        production?: {
+          env?: Record<string, string>;
+          android?: { buildType?: string };
+        };
+      };
+    };
+
+    expect(easJson.build?.production?.env?.EXPO_PUBLIC_API_BASE_URL).toBe(
+      'https://findmycrew-app-production.up.railway.app/api'
+    );
+    expect(easJson.build?.production?.env?.EXPO_PUBLIC_FRONTEND_URL).toBe(
+      'https://findmycrew.app'
+    );
+    expect(easJson.build?.production?.android?.buildType).toBe('app-bundle');
+
+    const prevSourceCode = NativeModules.SourceCode;
+    const prevDev = (globalThis as { __DEV__?: boolean }).__DEV__;
+    try {
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+      NativeModules.SourceCode = { scriptURL: 'http://192.168.55.105:8081/index.bundle' };
+
+      // 1. EXPO_PUBLIC_API_BASE_URL prioritizes Railway HTTPS over emulator, LAN, and tunnel vars
+      process.env.EXPO_PUBLIC_API_BASE_URL =
+        'https://findmycrew-app-production.up.railway.app';
+      process.env.EXPO_PUBLIC_ANDROID_EMULATOR_API_BASE_URL = 'http://10.0.2.2:8080/api';
+      process.env.EXPO_PUBLIC_ANDROID_PHYSICAL_API_BASE_URL = 'http://192.168.55.105:8080/api/';
+      process.env.EXPO_PUBLIC_BACKEND_TUNNEL_URL = 'https://stale-tunnel.devtunnels.ms/api';
+
+      expect(resolveApiBaseUrl()).toBe(PRODUCTION_API_BASE_URL);
+      expect(resolveWsBaseUrl()).toBe('wss://findmycrew-app-production.up.railway.app/ws');
+      expect(resolveMediaUrl('/api/media/photo-123')).toBe(
+        'https://findmycrew-app-production.up.railway.app/api/media/photo-123'
+      );
+      expect(
+        resolveMediaUrl('http://findmycrew-app-production.up.railway.app/api/media/photo-123')
+      ).toBe('https://findmycrew-app-production.up.railway.app/api/media/photo-123');
+
+      // 2. Production profile ignores private LAN/emulator env vars even if present in .env
+      delete process.env.EXPO_PUBLIC_API_BASE_URL;
+      process.env.EAS_BUILD_PROFILE = 'production';
+      expect(resolveApiBaseUrl()).toBe(PRODUCTION_API_BASE_URL);
+      expect(resolveWsBaseUrl()).toBe('wss://findmycrew-app-production.up.railway.app/ws');
+
+      // 3. Release runtime (__DEV__ === false) without local dev overrides never falls back to localhost or 10.0.2.2
+      delete process.env.EAS_BUILD_PROFILE;
+      delete process.env.EXPO_PUBLIC_ANDROID_EMULATOR_API_BASE_URL;
+      delete process.env.EXPO_PUBLIC_ANDROID_PHYSICAL_API_BASE_URL;
+      delete process.env.EXPO_PUBLIC_BACKEND_TUNNEL_URL;
+      NativeModules.SourceCode = undefined;
+      (globalThis as { __DEV__?: boolean }).__DEV__ = false;
+
+      expect(resolveApiBaseUrl()).toBe(PRODUCTION_API_BASE_URL);
+      expect(resolveWsBaseUrl()).toBe('wss://findmycrew-app-production.up.railway.app/ws');
+
+      // Public production failures report internet diagnostics instead of local port 8080/Wi-Fi guidance
+      globalThis.fetch = jest
+        .fn()
+        .mockRejectedValueOnce(new TypeError('Network request failed')) as unknown as typeof fetch;
+
+      await expect(checkBackendHealth()).resolves.toMatchObject({
+        reachable: false,
+        baseUrl: PRODUCTION_API_BASE_URL,
+        errorType: 'BACKEND_UNAVAILABLE',
+        message: expect.not.stringMatching(/Windows Firewall allows TCP 8080|port 8080/i),
+      });
+    } finally {
+      NativeModules.SourceCode = prevSourceCode;
+      (globalThis as { __DEV__?: boolean }).__DEV__ = prevDev;
     }
   });
 });

@@ -194,7 +194,9 @@ def androidApiBaseUrlsSnapshot = [
     resolveEnvOrProp(projectRoot, "EXPO_PUBLIC_ANDROID_EMULATOR_API_BASE_URL"),
     resolveEnvOrProp(projectRoot, "EXPO_PUBLIC_ANDROID_PHYSICAL_API_BASE_URL"),
     resolveEnvOrProp(projectRoot, "EXPO_PUBLIC_BACKEND_TUNNEL_URL"),
-    resolveEnvOrProp(projectRoot, "EXPO_PUBLIC_MOBILE_API_BASE_URL")
+    resolveEnvOrProp(projectRoot, "EXPO_PUBLIC_MOBILE_API_BASE_URL"),
+    resolveEnvOrProp(projectRoot, "EAS_BUILD_PROFILE"),
+    System.getenv("EXPO_NO_DOTENV") ?: ""
 ].join("|")
 
 tasks.matching { it.name.startsWith("createBundle") && it.name.endsWith("JsAndAssets") }.configureEach {
@@ -211,6 +213,47 @@ def androidMapsApiKey = resolveEnvOrProp(
     "EXPO_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY",
     "EXPO_PUBLIC_GOOGLE_MAPS_API_KEY"
 )
+
+def resolveSigningProp = { String... keys ->
+    for (String k : keys) {
+        String envVal = System.getenv(k)
+        if (envVal != null && !envVal.trim().isEmpty()) {
+            return envVal.trim()
+        }
+        def propVal = findProperty(k)
+        if (propVal != null && !propVal.toString().trim().isEmpty()) {
+            return propVal.toString().trim()
+        }
+    }
+    return ""
+}
+
+String releaseStorePath = resolveSigningProp("FINDMYCREW_UPLOAD_STORE_FILE", "MYAPP_UPLOAD_STORE_FILE")
+String releaseStorePassword = resolveSigningProp("FINDMYCREW_UPLOAD_STORE_PASSWORD", "MYAPP_UPLOAD_STORE_PASSWORD")
+String releaseKeyAlias = resolveSigningProp("FINDMYCREW_UPLOAD_KEY_ALIAS", "MYAPP_UPLOAD_KEY_ALIAS")
+String releaseKeyPassword = resolveSigningProp("FINDMYCREW_UPLOAD_KEY_PASSWORD", "MYAPP_UPLOAD_KEY_PASSWORD")
+
+File resolvedReleaseStoreFile = null
+if (!releaseStorePath.isEmpty()) {
+    File directStore = file(releaseStorePath)
+    File rootStore = new File(projectRoot, releaseStorePath)
+    resolvedReleaseStoreFile = directStore.exists() ? directStore : (rootStore.exists() ? rootStore : directStore)
+}
+
+boolean hasReleaseSigningConfig = resolvedReleaseStoreFile != null &&
+    resolvedReleaseStoreFile.exists() &&
+    !releaseStorePassword.isEmpty() &&
+    !releaseKeyAlias.isEmpty() &&
+    !releaseKeyPassword.isEmpty()
+
+boolean hasInjectedSigningProps =
+    !resolveSigningProp("android.injected.signing.store.file").isEmpty() &&
+    !resolveSigningProp("android.injected.signing.store.password").isEmpty() &&
+    !resolveSigningProp("android.injected.signing.key.alias").isEmpty() &&
+    !resolveSigningProp("android.injected.signing.key.password").isEmpty()
+
+boolean isEasManagedSigning = "true".equalsIgnoreCase(System.getenv("EAS_BUILD"))
+boolean allowInternalDemoSigning = "true".equalsIgnoreCase(resolveSigningProp("FINDMYCREW_INTERNAL_DEMO"))
 
 android {
     ndkVersion rootProject.ext.ndkVersion
@@ -243,15 +286,29 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            if (hasReleaseSigningConfig) {
+                storeFile resolvedReleaseStoreFile
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            // Public release builds must use a dedicated upload keystore (or EAS/Android Studio injected signing).
+            // Debug signing is rejected unless explicitly flagged for an internal demo APK only.
+            if (hasReleaseSigningConfig) {
+                signingConfig signingConfigs.release
+            } else if (allowInternalDemoSigning) {
+                signingConfig signingConfigs.debug
+            } else {
+                signingConfig null
+            }
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds
@@ -335,4 +392,35 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.core:core-ktx:1.17.0")
     testImplementation("junit:junit:4.13.2")
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    boolean runningReleaseBundle = taskGraph.allTasks.any {
+        if (it.project.path != ':app') return false
+        String n = it.name.toLowerCase()
+        !n.contains('jsandassets') && (n == 'bundlerelease' || n.endsWith('releasebundle'))
+    }
+    boolean runningReleasePackage = taskGraph.allTasks.any {
+        if (it.project.path != ':app') return false
+        String n = it.name.toLowerCase()
+        (n == 'packagerelease' || n == 'assemblerelease') && !n.contains('unittest')
+    }
+
+    if ((runningReleaseBundle || runningReleasePackage) && !hasReleaseSigningConfig && !hasInjectedSigningProps && !isEasManagedSigning) {
+        if (runningReleaseBundle) {
+            throw new GradleException(
+                "Refusing to build release AAB (:app:bundleRelease) without a production upload keystore. " +
+                "Configure FINDMYCREW_UPLOAD_STORE_FILE, FINDMYCREW_UPLOAD_STORE_PASSWORD, FINDMYCREW_UPLOAD_KEY_ALIAS, " +
+                "and FINDMYCREW_UPLOAD_KEY_PASSWORD (or use EAS Build)."
+            )
+        }
+        if (!allowInternalDemoSigning) {
+            throw new GradleException(
+                "Refusing to build release APK with debug.keystore by default. " +
+                "Configure FINDMYCREW_UPLOAD_STORE_FILE / credentials for public release, " +
+                "or pass -PFINDMYCREW_INTERNAL_DEMO=true explicitly for an internal-only demonstration APK."
+            )
+        }
+        logger.warn("[FindMyCrew Signing] WARNING: Signing release APK with debug.keystore for INTERNAL DEMO ONLY. Never distribute publicly.")
+    }
 }

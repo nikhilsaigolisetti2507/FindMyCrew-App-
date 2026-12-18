@@ -69,6 +69,9 @@ export class ApiRequestError extends Error {
   }
 }
 
+export const PRODUCTION_API_BASE_URL =
+  'https://findmycrew-app-production.up.railway.app/api';
+
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]', '10.0.2.2']);
 const TUNNEL_HOST_PATTERNS = [
   /\.devtunnels\.ms$/i,
@@ -208,10 +211,32 @@ export function isAndroidEmulator(): boolean {
   return entries.some((value) => ANDROID_EMULATOR_SIGNAL_REGEX.test(value));
 }
 
+function isExplicitProductionProfile(): boolean {
+  const profile = (
+    process.env.EAS_BUILD_PROFILE ||
+    process.env.EXPO_PUBLIC_APP_ENV ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
+  return profile === 'production';
+}
+
+function isReleaseRuntime(): boolean {
+  if (typeof __DEV__ === 'boolean') {
+    return !__DEV__;
+  }
+  return process.env.NODE_ENV === 'production';
+}
+
 export function resolveApiBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_API_BASE_URL;
   if (configured && configured.trim().length > 0) {
     return normalizeApiBaseUrl(configured);
+  }
+
+  if (Platform.OS === 'android' && isExplicitProductionProfile()) {
+    return PRODUCTION_API_BASE_URL;
   }
 
   const configuredTunnelBackend =
@@ -281,6 +306,9 @@ export function resolveApiBaseUrl(): string {
       if (configuredTunnelBackend) {
         return normalizeApiBaseUrl(configuredTunnelBackend);
       }
+      if (isReleaseRuntime()) {
+        return PRODUCTION_API_BASE_URL;
+      }
       return 'http://10.0.2.2:8080/api';
     }
 
@@ -291,6 +319,9 @@ export function resolveApiBaseUrl(): string {
     }
     if (configuredTunnelBackend) {
       return normalizeApiBaseUrl(configuredTunnelBackend);
+    }
+    if (isReleaseRuntime()) {
+      return PRODUCTION_API_BASE_URL;
     }
     // Never fall back to 10.0.2.2 on a physical Android device.
     return DEFAULT_API_CONFIG.restBaseUrl;
@@ -869,9 +900,14 @@ export async function apiRequest<T>(
     if (err instanceof ApiRequestError) {
       throw err;
     }
+    const baseHost = extractHostFromUrl(baseUrl);
+    const isLocalOrLanTarget = Boolean(baseHost && isPrivateOrLocalHost(baseHost));
+
     if (err instanceof Error && err.name === 'AbortError') {
       throw new ApiRequestError(
-        `Connection timed out waiting for the FindMyCrew backend at ${baseUrl}. Ensure the server is responsive on port 8080.`,
+        isLocalOrLanTarget
+          ? `Connection timed out waiting for the FindMyCrew backend at ${baseUrl}. Ensure the server is responsive on port 8080.`
+          : `Connection timed out waiting for the FindMyCrew server at ${baseUrl}. Check your internet connection and try again.`,
         0,
         true,
         undefined,
@@ -963,7 +999,9 @@ export async function apiRequest<T>(
     }
 
     throw new ApiRequestError(
-      `Unable to reach the FindMyCrew backend at ${baseUrl}. Ensure your laptop & Spring Boot API are running on port 8080, Windows Firewall allows TCP 8080, and this phone is on the same Wi-Fi.`,
+      isLocalOrLanTarget
+        ? `Unable to reach the FindMyCrew backend at ${baseUrl}. Ensure your laptop & Spring Boot API are running on port 8080, Windows Firewall allows TCP 8080, and this phone is on the same Wi-Fi.`
+        : `Unable to reach the FindMyCrew server at ${baseUrl}. Check your internet connection and try again.`,
       0,
       true,
       undefined,
@@ -1106,7 +1144,16 @@ export function resolveMediaUrl(rawUrl?: string | null): string | null {
   if (!trimmed) {
     return null;
   }
+  const apiBase = resolveApiBaseUrl().replace(/\/+$/, '');
+  const origin = apiBase.endsWith('/api') ? apiBase.slice(0, -4) : apiBase;
   const lower = trimmed.toLowerCase();
+  if (lower.startsWith('http://') && apiBase.toLowerCase().startsWith('https://')) {
+    const mediaHost = extractHostFromUrl(trimmed);
+    const apiHost = extractHostFromUrl(apiBase);
+    if (mediaHost && apiHost && mediaHost === apiHost) {
+      return trimmed.replace(/^http:\/\//i, 'https://');
+    }
+  }
   if (
     lower.startsWith('http://') ||
     lower.startsWith('https://') ||
@@ -1117,8 +1164,6 @@ export function resolveMediaUrl(rawUrl?: string | null): string | null {
   ) {
     return trimmed;
   }
-  const apiBase = resolveApiBaseUrl().replace(/\/+$/, '');
-  const origin = apiBase.endsWith('/api') ? apiBase.slice(0, -4) : apiBase;
   if (trimmed.startsWith('/')) {
     return `${origin}${trimmed}`;
   }
